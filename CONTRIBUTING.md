@@ -68,6 +68,23 @@ before a bigger change.
   a blank line and an explanation of why.
 - **Sign off your commits** (see below).
 
+### Co-authorship
+
+Run `python tools/coauthors.py install` once per clone. This installs a repository-local
+`commit-msg` hook and refuses to replace an existing hook. Commits from a Codex session
+get one `Co-authored-by: Codex <267193182+codex@users.noreply.github.com>` trailer.
+For changes prepared by Codex and committed outside that session, set `LAMPWIN_CODEX=1`
+for the commit. Set it to `0` for human-only work in that session. Continue to use
+`git commit -s` and your normal signing settings.
+
+GitHub does not run local hooks when squashing. Prepare the proposed squash body in
+a UTF-8 file outside the source tree, including the final author's sign-off.
+Run `python tools/coauthors.py squash origin/main..HEAD path/to/body.txt` on the PR
+branch. Review the combined co-authors and sign-offs in the file. Use that exact body
+in the merge dialog or with `gh pr merge --squash --body-file path/to/body.txt` only
+after approval and green checks. Preserve the primary author. Verify the merged
+commit's trailers and author links on GitHub. Never rewrite existing commits for credit.
+
 ## Translations
 
 All text lives in `i18n/<language>.json`, one file per language (`en`, `pl`, `zh-Hans`,

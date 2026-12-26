@@ -32,6 +32,19 @@ jobs:
       installer-artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Test commit attribution
+        run: python tests/coauthors_test.py
+
+      - name: Check PR co-authors
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REQUIRE_CODEX: ${{ contains(github.event.pull_request.body, '[x] Contains Codex changes') && '1' || '0' }}
+        run: python tools/coauthors.py check "$env:BASE_SHA..$env:HEAD_SHA"
 
       - name: .NET 10 SDK
         uses: actions/setup-dotnet@v4
