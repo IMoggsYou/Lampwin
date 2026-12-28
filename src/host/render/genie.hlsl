@@ -402,37 +402,6 @@ float4 FullscreenVS(uint id : SV_VertexID) : SV_Position
     return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 }
 
-// Only the inner edge is drawn. gWin holds the accent colour and its envelope,
-// gParams the travelling phase, display scale, style and elapsed fraction.
-float4 SwitchPS(float4 pos : SV_Position) : SV_Target
-{
-    float2 uv = pos.xy / gTex.xy;
-    float d = -WindowDistance(uv);
-    float t = gParams.x;
-    float scale = gParams.y;
-    float style = gParams.z;
-    float weight = 1.0;
-    float spread = 2.8;
-    if (style == 0.0 || style == 1.0)
-    {
-        float delta = (uv.y + 0.18 * abs(uv.x - 0.5)) - (1.16 - 1.3 * t);
-        weight = 0.55 + 0.45 * exp2(-10.0 * delta * delta);
-    }
-    else if (style == 2.0 || style == 5.0)
-    {
-        spread = lerp(style == 2.0 ? 1.2 : 4.0, 2.4, t);
-    }
-    else if (style == 3.0 || style == 4.0)
-    {
-        float segments = style == 3.0 ? 9.0 : 5.0;
-        weight = 0.8 + 0.2 * cos(6.2831853 * (segments * (uv.x + uv.y) - t));
-    }
-    float rim = saturate(d + 0.5) * saturate(1.25 * scale - d + 0.5);
-    float glow = saturate(d + 0.5) * exp2(-max(d, 0) * 1.6 / (scale * spread));
-    float alpha = (0.62 * rim + 0.23 * glow) * gWin.w * weight;
-    return float4(gWin.rgb * alpha, alpha);
-}
-
 float4 PrepPS(float4 pos : SV_Position) : SV_Target
 {
     float4 c = gRaw.Load(int3(int2(pos.xy) + gPrep.xy, 0));

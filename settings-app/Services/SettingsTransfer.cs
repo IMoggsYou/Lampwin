@@ -113,7 +113,7 @@ public static class SettingsTransfer
                 !Range(g, "openDurationMs", 100, 1500) || !Range(g, "closeDurationMs", 100, 1500) ||
                 !Range(g, "unhideDurationMs", 0, 5000) || !Range(g, "meshQuality", 8, 96) ||
                 !Range(g, "cornerRadius", 0, 40) || !Range(g, "cornerSmoothing", 0, 100) ||
-                !Flags(g, "restoreAnimation", "switchAnimations", "multiMonitor", "unhideTaskbar", "followSystemMotion",
+                !Flags(g, "restoreAnimation", "multiMonitor", "unhideTaskbar", "followSystemMotion",
                        "followEnergySaver", "windowBorders")) return false;
         }
         if (root["island"] is JsonObject i &&

@@ -206,11 +206,10 @@ if(MACWIN_BITS EQUAL 64)
   set_target_properties(MacWinTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
   add_test(NAME unit COMMAND MacWinTests)
   set_tests_properties(unit PROPERTIES TIMEOUT 90)
-  add_executable(MacWinActivationTests tests/activation_windows.cpp src/host/win_events.cpp
-                 src/host/render/device.cpp src/host/render/genie_effect.cpp src/host/snapshot_cache.cpp)
-  target_include_directories(MacWinActivationTests PRIVATE src ${CMAKE_BINARY_DIR}/gen)
+  add_executable(MacWinActivationTests tests/activation_windows.cpp src/host/win_events.cpp)
+  target_include_directories(MacWinActivationTests PRIVATE src)
   target_link_options(MacWinActivationTests PRIVATE -municode)
-  target_link_libraries(MacWinActivationTests PRIVATE user32 dwmapi shell32 ole32 d3d11 dxgi shcore)
+  target_link_libraries(MacWinActivationTests PRIVATE user32 dwmapi)
   set_target_properties(MacWinActivationTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
   add_executable(MacWinShowTiming tests/show_timing.cpp)
   target_link_options(MacWinShowTiming PRIVATE -municode)
@@ -231,7 +230,7 @@ if(MACWIN_BITS EQUAL 64)
   find_program(MACWIN_FXC fxc HINTS ${MACWIN_SDK_BINS})
   set(MACWIN_SHADERS
       vs_4_0:GenieVS vs_4_0:ClassicVS vs_4_0:ScaleVS vs_4_0:ShatterVS vs_4_0:FullscreenVS
-      ps_4_0:GeniePS ps_4_0:ShatterPS ps_4_0:ShadowPS ps_4_0:PrepPS ps_4_0:SwitchPS)
+      ps_4_0:GeniePS ps_4_0:ShatterPS ps_4_0:ShadowPS ps_4_0:PrepPS)
   if(MACWIN_FXC)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/shaders)
     foreach(shader IN LISTS MACWIN_SHADERS)
@@ -247,7 +246,7 @@ if(MACWIN_BITS EQUAL 64)
     target_link_libraries(MacWinShaderTests PRIVATE d3d11)
     set_target_properties(MacWinShaderTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME shader.readback COMMAND MacWinShaderTests)
-    set_tests_properties(shader.FullscreenVS shader.PrepPS shader.SwitchPS shader.GenieVS shader.ClassicVS
+    set_tests_properties(shader.FullscreenVS shader.PrepPS shader.GenieVS shader.ClassicVS
                          shader.ScaleVS shader.GeniePS shader.ShatterVS shader.ShatterPS PROPERTIES FIXTURES_SETUP readback)
     set_tests_properties(shader.readback PROPERTIES FIXTURES_REQUIRED readback TIMEOUT 60
                          WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/shaders)

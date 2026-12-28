@@ -65,18 +65,13 @@ bool TraceAnimations() {
     return g_traceAnimations;
 }
 
-// Fixture input, foreground events and the first visible frame share a clock.
-// QPC also lets the observer distinguish a late end from the previous test.
-void TraceSwitch(uint64_t sequence, unsigned long pid, const wchar_t* result, int frames, unsigned long lagMs) {
+// Fixture input and foreground observations share a clock, independent of rendering.
+void TraceSwitch(uint64_t sequence, unsigned long pid, const wchar_t* result, unsigned long lagMs) {
     if (!g_traceAnimations) return;
     LARGE_INTEGER tick;
     QueryPerformanceCounter(&tick);
-    if (frames >= 0)
-        Log(L"trace=switch seq=%llu pid=%lu result=%ls qpc=%lld frames=%d",
-            sequence, pid, result, tick.QuadPart, frames);
-    else
-        Log(L"trace=switch seq=%llu pid=%lu result=%ls qpc=%lld freq=%lld lag_ms=%lu",
-            sequence, pid, result, tick.QuadPart, g_qpcFreq.QuadPart, lagMs);
+    Log(L"trace=switch seq=%llu pid=%lu result=%ls qpc=%lld freq=%lld lag_ms=%lu",
+        sequence, pid, result, tick.QuadPart, g_qpcFreq.QuadPart, lagMs);
 }
 
 void LogInit(bool traceAnimations) {

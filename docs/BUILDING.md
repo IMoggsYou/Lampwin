@@ -109,19 +109,18 @@ upgrade and uninstall across privilege levels still require an isolated VM.
 
 With the SDK shader compiler installed, `ctest --test-dir build/x64 -R shader.readback`
 compiles the required entry points and renders synthetic BGRA textures offscreen
-using D3D11 WARP. The test compares crop offsets, alpha repair, all six styles at
-rest and switch edge colours at 100–200% scale. These are mathematical scale
-factors, not a change to the Windows display setting. It does not sample the desktop.
+using D3D11 WARP. The test compares crop offsets, alpha repair and all six
+styles at rest. It does not sample the desktop.
 
-The hosted Windows test links the production WinEvents listener and renderer
-into an isolated test process. Two test windows exchange the foreground 100 times
-at 72 ms intervals. It checks ordered identities, successful presentation calls,
-placement and termination per transition. The latency starts before posting the
-request and ends after the first successful Present and placement. The test
-does not run the host, activate the DLLs, check application exclusions or measure
-physical display latency. A missing desktop or DWM is reported as a skip.
+The hosted Windows test links the production WinEvents listener into an isolated
+test process. Two test windows exchange foreground 100 times at 72 ms intervals.
+It checks ordered identities, visibility and the absence of animation windows.
+A missing desktop or DWM is reported as a skip. For a full host run, use the
+trace checker below to detect unexpected lifecycle requests or highlights.
 
-Manual Build runs on GitHub also start 30 fresh processes per architecture.
+Manual Build runs on GitHub use the additional -Media option to render the
+full genie preview and language sheet inputs alongside the test snapshots.
+They also start 30 fresh processes per architecture.
 Each opens two consecutive test windows on the same thread. A 64-bit observer
 records delivery of each out-of-context `EVENT_OBJECT_SHOW` on the same QPC
 clock as the client's `ShowWindow` entry, return and first `WM_PAINT` interval.
@@ -137,7 +136,7 @@ custom open, minimize, restore and close animations. Use an empty output directo
 python tools/check-animations.py open-close --arch x64 --output build/check-open
 python tools/check-animations.py cycle --rounds 1 --arch x86 --output build/check-cycle
 python tools/check-animations.py rapid --output build/check-rapid
-python tools/check-switching.py --rounds 100 --expect on --interval-ms 90 --wait-focus 5 --output build/check-focus
+python tools/check-switching.py --rounds 100 --expect native --interval-ms 90 --wait-focus 5 --output build/check-focus
 ./tools/check-snapshots.ps1 -Output build/check-images -ScaleMatrix
 ```
 

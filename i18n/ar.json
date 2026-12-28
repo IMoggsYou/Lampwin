@@ -80,8 +80,6 @@
   "settings.animations.when.header": "متى تظهر الحركة",
   "settings.animations.restore.title": "استعادة النوافذ",
   "settings.animations.restore.description": "تخرج النافذة من شريط المهام عائدةً إلى مكانها.",
-  "settings.animations.switch.title": "الحركة عند التبديل بين التطبيقات",
-  "settings.animations.switch.description": "تضيء حواف النافذة النشطة للحظات عند التبديل بين النوافذ المفتوحة.",
   "settings.animations.multiMonitor.title": "شاشات متعددة",
   "settings.animations.multiMonitor.description": "تجريبي: يذهب المارد إلى شريط المهام على شاشة النافذة بدلًا من الشاشة الرئيسية.",
   "settings.animations.followSystem.title": "اتباع تأثيرات الحركة في Windows",

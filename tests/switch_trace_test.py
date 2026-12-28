@@ -61,6 +61,18 @@ class Switching(unittest.TestCase):
         self.cues.clear()
         self.assertTrue(self.inspect("off")[2])
 
+    def test_native_switch_never_renders_a_highlight(self):
+        self.assertTrue(self.inspect("native")[2])
+        self.cues = [r for r in self.cues if r["result"] == "focus"]
+        counts, _, errors = self.inspect("native")
+        self.assertEqual(errors, [])
+        self.assertEqual((counts["foreground"], counts["started"], counts["ended"]), (100, 0, 0))
+        self.cues.append(parse("trace=switch seq=9 pid=22 result=start qpc=503 freq=1000"))
+        self.assertTrue(self.inspect("native")[2])
+        self.cues.pop()
+        del self.cues[1]
+        self.assertTrue(self.inspect("native")[2])
+
     def test_invalid_input_and_absent_clock(self):
         self.inputs[1]["focus"] = "0"
         self.assertTrue(self.inspect()[2])

@@ -505,7 +505,6 @@ void SettingsStore::Decode(const json::Value& root) {
     s_.genie.style = StyleFromJson(g->Get(L"style"), d.genie.style);
     s_.genie.durationMs = Clamp(g->GetInt(L"durationMs", d.genie.durationMs), 50, 2000);
     s_.genie.restore = g->GetBool(L"restoreAnimation", d.genie.restore);
-    s_.genie.switchAnimations = g->GetBool(L"switchAnimations", d.genie.switchAnimations);
     s_.genie.openEffect = EffectFromJson(g->Get(L"openAnimation"), d.genie.openEffect);
     s_.genie.closeEffect = EffectFromJson(g->Get(L"closeAnimation"), d.genie.closeEffect);
     s_.genie.openDurationMs = Clamp(g->GetInt(L"openDurationMs", d.genie.openDurationMs), 100, 1500);
@@ -585,7 +584,6 @@ json::Value SettingsStore::Encode(const HostSettings& s) const {
     json::Set(&g, L"style", json::String(kStyleNames[s.genie.style]));
     json::Set(&g, L"durationMs", json::Number(s.genie.durationMs));
     json::Set(&g, L"restoreAnimation", json::Bool(s.genie.restore));
-    json::Set(&g, L"switchAnimations", json::Bool(s.genie.switchAnimations));
     json::Set(&g, L"openAnimation", json::String(kEffectNames[s.genie.openEffect]));
     json::Set(&g, L"closeAnimation", json::String(kEffectNames[s.genie.closeEffect]));
     json::Set(&g, L"openDurationMs", json::Number(s.genie.openDurationMs));
@@ -691,26 +689,6 @@ bool SettingsStore::SaveDocument(bool create) {
         DeleteFileW(tmp.c_str());
     }
     return ok;
-}
-
-bool SettingsStore::AllowsActivation(DWORD pid) const {
-    if (!SwitchingEnabled() || !view_ || !pid) return false;
-    // The DLL advertises readiness only after its existing process protections
-    // have accepted the process. Do not query or attach to other applications.
-    wchar_t name[96];
-    swprintf(name, 96, MACWIN_ACTIVE_FMT, instance_, pid);
-    HANDLE active = OpenEventW(SYNCHRONIZE, FALSE, name);
-    if (!active) {
-        swprintf(name, 96, MACWIN_ACTIVE32_FMT, instance_, pid);
-        active = OpenEventW(SYNCHRONIZE, FALSE, name);
-    }
-    if (!active) return false;
-    CloseHandle(active);
-    mw::ImageNames image;
-    if (!mw::ProcessImageNames(pid, &image)) return false;
-    if (wcscmp(image.base, MACWIN_SETTINGS_EXE) == 0) return true;
-    return !mw::ListMatches(view_->noInject, image) && !mw::ListMatches(view_->genieExcluded, image) &&
-           (!s_.devMode || mw::ListMatches(view_->devAllowlist, image));
 }
 
 void SettingsStore::Write(bool enabled) {

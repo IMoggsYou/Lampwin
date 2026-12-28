@@ -80,8 +80,6 @@
   "settings.animations.when.header": "Quand animer",
   "settings.animations.restore.title": "Restauration des fenêtres",
   "settings.animations.restore.description": "La fenêtre s’envole de la barre des tâches pour revenir à sa place.",
-  "settings.animations.switch.title": "Animer le passage d’une application à l’autre",
-  "settings.animations.switch.description": "Lors du passage entre deux fenêtres ouvertes, les bords de la fenêtre active s’illuminent brièvement.",
   "settings.animations.multiMonitor.title": "Plusieurs écrans",
   "settings.animations.multiMonitor.description": "Expérimental : le génie va dans la barre des tâches de l’écran de la fenêtre plutôt que dans celle de l’écran principal.",
   "settings.animations.followSystem.title": "Suivre les effets d’animation de Windows",

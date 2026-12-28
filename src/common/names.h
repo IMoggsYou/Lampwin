@@ -25,8 +25,6 @@
 // Exists while the 64-bit DLL animates the windows of process %lu itself (host instance,
 // pid): other processes then hand a minimize of its windows over to it.
 #define MACWIN_ACTIVE_FMT         L"Local\\MacWin_" MACWIN_NS L"Active_v1_%08X_%lu"
-// Separate from the minimize hand-off marker. The helper only covers selected threads.
-#define MACWIN_ACTIVE32_FMT       L"Local\\MacWin_" MACWIN_NS L"Active32_v1_%08X_%lu"
 
 #define MACWIN_HOST_WNDCLASS      L"MacWinHost_" MACWIN_NS L"v1"
 #define MACWIN_GHOST_WNDCLASS     L"MacWinGhost_v1"

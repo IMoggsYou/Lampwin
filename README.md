@@ -38,8 +38,6 @@ little quieter about your data. Light, free and open source.
 - 🪟 **Opening and closing** with the genie, from and into the program's taskbar icon, or
   with **Zoom** (out of the place you clicked), **Shatter** or **Fragments** (the window
   breaks into glass pieces that tumble away in 3D).
-- **Switching between open windows** briefly highlights the active window's edge.
-  This option has its own switch under **Animations** and follows Windows' motion preference.
 - **Reversible animations** let the genie turn around during a minimize or restore.
   Win+D can animate several supported windows at once.
 - ⬛ **Window corners** — choose the macOS squircle or Windows rounding and adjust the

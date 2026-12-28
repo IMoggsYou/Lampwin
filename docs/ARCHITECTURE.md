@@ -56,12 +56,9 @@ show the window before it is visible.
 
 The host tracks visible window lifetimes and foreground changes in
 `ActivationTracker`. A show or restore owns its first activation.
-Subsequent foreground changes between existing windows can start a short
-edge highlight. The renderer rechecks window identity, visibility, foreground
-ownership, bounds and pending animations before drawing the effect. Its overlay
-does not activate or capture the application. The option lives in
-`genie.switchAnimations` and defaults to true. Windows reduced motion
-suppresses this effect even when the user overrides that setting for the genie.
+Subsequent changes notify the island when it follows the active monitor.
+They never reach the renderer. Legacy profiles containing
+`genie.switchAnimations` are accepted without drawing an overlay.
 
 ## Window corners
 

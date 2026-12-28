@@ -38,8 +38,6 @@ Windows wysyła mniej danych o Tobie. Lekki, darmowy i open source.
 - 🪟 **Otwieranie i zamykanie** okien efektem dżina, z ikony programu i do niej, albo
   efektem **Zoom** (z miejsca, w które kliknięto), **Rozpad** lub **Odłamki** (okno
   pęka na kawałki szkła, które odlatują w 3D).
-- **Przełączanie otwartych okien** na krótko podświetla krawędź aktywnego okna.
-  Ta opcja ma osobny przełącznik w sekcji **Animacje okien** i respektuje ustawienie ruchu w Windows.
 - **Odwracanie w locie** pozwala zawrócić w trakcie minimalizacji lub przywracania.
   Win+D może animować kilka obsługiwanych okien jednocześnie.
 - ⬛ **Rogi okien** — wybierz squircle z macOS albo zaokrąglenie Windows i ustaw promień.

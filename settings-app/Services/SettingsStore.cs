@@ -113,7 +113,6 @@ public sealed class SettingsStore
             m.Style = style >= 0 ? style : 1;
             m.DurationMs = Num(genie, "durationMs", 450);
             m.Restore = Bool(genie, "restoreAnimation", true);
-            m.SwitchAnimations = Bool(genie, "switchAnimations", true);
             m.OpenEffect = Effect(genie, "openAnimation", 1);
             m.CloseEffect = Effect(genie, "closeAnimation", 1);
             m.OpenDurationMs = Num(genie, "openDurationMs", 450);
@@ -257,7 +256,6 @@ public sealed class SettingsStore
         genie["style"] = SettingsModel.StyleNames[m.Style];
         genie["durationMs"] = (int)m.DurationMs;
         genie["restoreAnimation"] = m.Restore;
-        genie["switchAnimations"] = m.SwitchAnimations;
         genie.Remove("launchAnimation");
         genie["openAnimation"] = SettingsModel.EffectNames[m.OpenEffect];
         genie["closeAnimation"] = SettingsModel.EffectNames[m.CloseEffect];

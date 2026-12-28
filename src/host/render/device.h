@@ -13,7 +13,6 @@
 #include <unordered_map>
 #include <vector>
 #include "host/com.h"
-#include "host/activation.h"
 #include "host/render/device_retry.h"
 #include "host/render/present_stats.h"
 #include "host/render/genie_effect.h"
@@ -58,14 +57,6 @@ struct GenieJob {
     } trace;
 };
 
-struct SwitchCue {
-    Activation change;
-    RECT frame = {}, window = {};
-    float scale = 1, radius = 0, smoothing = 0;
-    COLORREF color = 0;
-    int style = kGenieClassic;
-};
-
 class Renderer {
 public:
     bool Start();
@@ -85,7 +76,6 @@ public:
     void Evict(HWND hwnd) { cache_.Erase(hwnd); }
     // Finishes a retained job that won't be animated: the DLL is told to finish now.
     void FailJob(GenieJob* job);
-    void SwitchTo(const SwitchCue& cue);
 
 private:
     struct Slot {
@@ -97,7 +87,6 @@ private:
         ComPtr<ID3D11RenderTargetView> rtv;
         int allocW = 0, allocH = 0;
         bool busy = false;
-        bool accent = false;
         bool broken = false;   // a frame failed in it: replaced, never used again
     };
     // One genie per window. Its direction can flip any number of times; the jobs of
@@ -149,12 +138,9 @@ private:
     bool CompileShaders();
     ID3D11Buffer* GridIndices(int tiles, UINT* count);
     bool PrepareSnapshot(GenieJob* job, SnapshotCache::Entry* out);
-    Slot* AcquireSlot(int w, int h, bool accent = false);
-    void StartSwitch(const SwitchCue& cue, LARGE_INTEGER now);
-    void StepSwitch(LARGE_INTEGER now);
-    void EndSwitch(const wchar_t* reason);
+    Slot* AcquireSlot(int w, int h);
     void DropSlot(Slot* s);
-    void ReportStats(PresentStats& stats, HWND hwnd, bool accent);
+    void ReportStats(PresentStats& stats, HWND hwnd);
     bool SetupSlot(Slot* s);
     bool CreateSlotTargets(Slot* s);
     Anim* FindAnim(HWND hwnd);
@@ -179,16 +165,6 @@ private:
 
     SRWLOCK queueLock_ = SRWLOCK_INIT;
     std::vector<GenieJob*> queue_;
-    SwitchCue pendingCue_;
-    bool cueChanged_ = false;
-    struct {
-        SwitchCue cue;
-        Slot* slot = nullptr;
-        LARGE_INTEGER start = {};
-        int frames = 0;
-        float phase = 0, direction = 1, strength = 0;
-        PresentStats stats;
-    } accent_;
 
     SRWLOCK activeLock_ = SRWLOCK_INIT;
     std::unordered_map<HWND, int> active_;
@@ -199,7 +175,7 @@ private:
     ComPtr<IDXGIFactory2> factory_;
     ComPtr<IDCompositionDevice> dcomp_;
     ComPtr<ID3D11VertexShader> genieVS_, classicVS_, scaleVS_, shatterVS_, fullscreenVS_;
-    ComPtr<ID3D11PixelShader> geniePS_, shatterPS_, shadowPS_, prepPS_, switchPS_;
+    ComPtr<ID3D11PixelShader> geniePS_, shatterPS_, shadowPS_, prepPS_;
     ComPtr<ID3D11Buffer> genieCB_, prepCB_;
     ComPtr<ID3D11SamplerState> sampler_;
     ComPtr<ID3D11BlendState> blend_;

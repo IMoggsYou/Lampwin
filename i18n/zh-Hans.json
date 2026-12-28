@@ -80,8 +80,6 @@
   "settings.animations.when.header": "何时播放动画",
   "settings.animations.restore.title": "还原窗口",
   "settings.animations.restore.description": "窗口从任务栏飞出，回到原来的位置。",
-  "settings.animations.switch.title": "切换应用时显示动画",
-  "settings.animations.switch.description": "在已打开的窗口之间切换时，短暂高亮显示当前窗口的边缘。",
   "settings.animations.multiMonitor.title": "多个显示器",
   "settings.animations.multiMonitor.description": "实验性功能：神奇效果会落入窗口所在显示器的任务栏，而不是主显示器的任务栏。",
   "settings.animations.followSystem.title": "遵循 Windows 的动画效果设置",

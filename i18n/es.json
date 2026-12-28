@@ -80,8 +80,6 @@
   "settings.animations.when.header": "Cuándo animar",
   "settings.animations.restore.title": "Restaurar ventanas",
   "settings.animations.restore.description": "La ventana sale volando de la barra de tareas de vuelta a su sitio.",
-  "settings.animations.switch.title": "Animar el cambio de aplicación",
-  "settings.animations.switch.description": "Al cambiar entre ventanas abiertas, se iluminan brevemente los bordes de la ventana activa.",
   "settings.animations.multiMonitor.title": "Varios monitores",
   "settings.animations.multiMonitor.description": "Experimental: el genio va a la barra de tareas del monitor de la ventana en lugar de a la del principal.",
   "settings.animations.followSystem.title": "Seguir los efectos de animación de Windows",

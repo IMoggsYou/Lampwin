@@ -193,8 +193,6 @@ public sealed class SettingsModel : INotifyPropertyChanged
 
     private bool _restore = true;
     public bool Restore { get => _restore; set => Set(ref _restore, value); }
-    private bool _switchAnimations = true;
-    public bool SwitchAnimations { get => _switchAnimations; set => Set(ref _switchAnimations, value); }
 
     /// <summary>settings.json names of the open / close effects, in segment order.</summary>
     public static readonly string[] EffectNames = ["system", "genie", "shatter", "fragments", "zoom"];

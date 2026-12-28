@@ -394,15 +394,15 @@ void TestSettingsFiles() {
         write(invalid);
         CHECK(store.ReadUpdateChoice() == Choice::Unknown && read() == invalid);
     }
-    write(valid);
-    CHECK(store.Load() && store.SwitchingEnabled());
-    store.Get().genie.switchAnimations = false;
-    CHECK(store.Save());
-    SettingsStore reader(file);
-    CHECK(reader.Load() && !reader.SwitchingEnabled() && reader.Get().genie.restore);
-    reader.Get().genie.switchAnimations = true;
-    reader.Get().genie.restore = false;
-    CHECK(reader.Save() && store.Load() && store.SwitchingEnabled() && !store.Get().genie.restore);
+    // Profiles created by a preview can still contain the retired highlight setting.
+    for (const char* profile : {R"({"settingsVersion":2,"genie":{"switchAnimations":true}})",
+                                R"({"settingsVersion":2,"genie":{"switchAnimations":false}})"}) {
+        write(profile);
+        CHECK(store.Load() && store.Get().genie.restore);
+        store.Get().genie.restore = false;
+        SettingsStore reader(file);
+        CHECK(store.Save() && reader.Load() && !reader.Get().genie.restore);
+    }
     write(R"({"settingsVersion":2,"appearance":{"dayStart":" 8:5 ","nightStart":"23:59"}})");
     CHECK(store.Load() && store.Get().appearance.dayStartMinutes == 485 &&
           store.Get().appearance.nightStartMinutes == 1439);
@@ -626,14 +626,6 @@ void TestActivation() {
     CHECK(!model.CanReconcile(b, 2, 22));
     model.Visible(b, 2, 22);
     CHECK(!model.CanReconcile(b, 2, 22));
-    SettingsStore store;
-    CHECK(store.SwitchingEnabled());
-    store.Get().genie.followSystemMotion = false;
-    store.SetSystemAnimations(false);
-    CHECK(!store.SwitchingEnabled());
-    store.SetSystemAnimations(true);
-    store.Get().genie.switchAnimations = false;
-    CHECK(!store.SwitchingEnabled() && !store.ReduceMotion());
 }
 
 void TestMaintenance() {

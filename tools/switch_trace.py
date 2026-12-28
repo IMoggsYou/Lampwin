@@ -56,7 +56,9 @@ def analyze(events, pids, inputs, cues, mode):
         results = [r["result"] for r in group]
         row["results"] = results
         valid = all(int(r["pid"]) == pid for r in group)
-        if mode == "off":
+        if mode == "native":
+            valid &= results == ["focus"] and "frames" not in group[0]
+        elif mode == "off":
             valid &= results == ["focus", "policy"] and int(group[-1]["qpc"]) < until
         else:
             valid &= (len(group) == 3 and results[:2] == ["focus", "start"] and
@@ -70,6 +72,8 @@ def analyze(events, pids, inputs, cues, mode):
         if not valid:
             errors.append(f"Round {index + 1}: invalid sequence {seq} ({', '.join(results)})")
     extra = set(by_sequence) - used
+    if mode == "native" and warmup:
+        errors.append("Unexpected legacy highlight frames")
     if mode != "observe" and extra:
         errors.append(f"Unexpected sequences: {sorted(extra)}")
     measured = [r for group in by_sequence.values() for r in group]

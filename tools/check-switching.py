@@ -35,7 +35,7 @@ def main():
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--rounds", type=int, default=100)
     cli.add_argument("--interval-ms", type=int, default=90)
-    cli.add_argument("--expect", choices=("on", "off", "observe"), default="observe")
+    cli.add_argument("--expect", choices=("native", "observe"), default="native")
     cli.add_argument("--wait-focus", type=int, default=0, help="Seconds to allow for activating a test client")
     args = cli.parse_args()
     if args.rounds < 1 or args.interval_ms < 1:
@@ -88,7 +88,6 @@ def main():
             events.append(dict(start_ns=start, source=source, target=target, actual=actual, ok=ok))
             if not ok:
                 break
-        time.sleep(.25)  # collect the final cue's end record as well as its start
         with log.open("rb") as stream:
             stream.seek(initial.st_size)
             lines = stream.read().decode("utf-8", errors="replace").splitlines()

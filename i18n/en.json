@@ -80,8 +80,6 @@
   "settings.animations.when.header": "When to animate",
   "settings.animations.restore.title": "Restoring windows",
   "settings.animations.restore.description": "The window flies out of the taskbar back to where it was.",
-  "settings.animations.switch.title": "Animate app switching",
-  "settings.animations.switch.description": "Briefly highlight the active window’s edges when switching between open windows.",
   "settings.animations.multiMonitor.title": "Multiple monitors",
   "settings.animations.multiMonitor.description": "Experimental: the genie goes to the taskbar on the window's monitor instead of the main one.",
   "settings.animations.followSystem.title": "Follow Windows' animation effects",

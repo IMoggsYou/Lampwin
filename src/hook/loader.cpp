@@ -239,10 +239,8 @@ State Activate() {
     // windows whoever minimizes it (see PeerAnimatesItself). The 32-bit helper hooks one
     // thread per program, so 32-bit programs leave it to the caller.
     swprintf(name, 96, MACWIN_ACTIVE_FMT, instance, GetCurrentProcessId());
-#else
-    swprintf(name, 96, MACWIN_ACTIVE32_FMT, instance, GetCurrentProcessId());
-#endif
     g_hActiveMark = CreateEventW(nullptr, TRUE, FALSE, name);
+#endif
     DbgLog(L"active (host instance %08X)", instance);
     return kActive;
 }

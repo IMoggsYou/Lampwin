@@ -28,7 +28,7 @@ bool Track(HWND h, DWORD pid, DWORD tid, DWORD time) {
         if (previous.target.hwnd)
             TraceSwitch(previous.sequence, previous.target.pid, L"coalesced");
         const auto& pending = g_tracker.Pending();
-        TraceSwitch(pending.sequence, pid, pending.target.hwnd ? L"focus" : L"initial", -1, GetTickCount() - time);
+        TraceSwitch(pending.sequence, pid, pending.target.hwnd ? L"focus" : L"initial", GetTickCount() - time);
     }
     return true;
 }

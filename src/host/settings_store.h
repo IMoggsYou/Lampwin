@@ -16,7 +16,6 @@ struct GenieSettings {
     int style = 1;
     int durationMs = 450;
     bool restore = true;
-    bool switchAnimations = true;
     // Opening / closing windows: MW_EFFECT_* and their durations.
     int openEffect = MW_EFFECT_GENIE;
     int closeEffect = MW_EFFECT_GENIE;
@@ -141,10 +140,6 @@ public:
     bool ReduceMotion() const {
         return (s_.genie.followSystemMotion && !systemAnimations_) || (s_.genie.followEnergySaver && energySaver_);
     }
-    bool SwitchingEnabled() const {
-        return s_.enabled && s_.genie.switchAnimations && systemAnimations_ && !ReduceMotion();
-    }
-    bool AllowsActivation(DWORD pid) const;
     const std::wstring& Path() const { return path_; }
     uint32_t Instance() const { return instance_; }
 

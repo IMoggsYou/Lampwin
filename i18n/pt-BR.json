@@ -80,8 +80,6 @@
   "settings.animations.when.header": "Quando animar",
   "settings.animations.restore.title": "Restaurar janelas",
   "settings.animations.restore.description": "A janela sai voando da barra de tarefas de volta para o seu lugar.",
-  "settings.animations.switch.title": "Animar a troca de aplicativos",
-  "settings.animations.switch.description": "Ao alternar entre janelas abertas, as bordas da janela ativa se iluminam por um instante.",
   "settings.animations.multiMonitor.title": "Vários monitores",
   "settings.animations.multiMonitor.description": "Experimental: o gênio vai para a barra de tarefas do monitor da janela, e não para a do monitor principal.",
   "settings.animations.followSystem.title": "Seguir os efeitos de animação do Windows",

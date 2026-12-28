@@ -80,8 +80,6 @@
   "settings.animations.when.header": "एनिमेशन कब दिखे",
   "settings.animations.restore.title": "विंडो पुनर्स्थापित करना",
   "settings.animations.restore.description": "विंडो टास्कबार से उड़कर अपनी पुरानी जगह पर लौट आती है।",
-  "settings.animations.switch.title": "ऐप बदलते समय ऐनिमेशन",
-  "settings.animations.switch.description": "खुली विंडो के बीच स्विच करते समय सक्रिय विंडो की किनारियाँ थोड़ी देर के लिए चमकती हैं।",
   "settings.animations.multiMonitor.title": "एक से अधिक मॉनिटर",
   "settings.animations.multiMonitor.description": "प्रायोगिक: जिनी मुख्य मॉनिटर के बजाय विंडो वाले मॉनिटर के टास्कबार में जाता है।",
   "settings.animations.followSystem.title": "Windows के एनिमेशन प्रभावों का पालन करें",

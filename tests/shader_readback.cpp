@@ -39,10 +39,9 @@ public:
     Surface() {
         Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                 nullptr, 0, D3D11_SDK_VERSION, device_.put(), nullptr, ctx_.put()));
-        auto vs = Shader("FullscreenVS.cso"), prep = Shader("PrepPS.cso"), edge = Shader("SwitchPS.cso");
+        auto vs = Shader("FullscreenVS.cso"), prep = Shader("PrepPS.cso");
         Check(device_->CreateVertexShader(vs.data(), vs.size(), nullptr, fullscreen_.put()));
         Check(device_->CreatePixelShader(prep.data(), prep.size(), nullptr, prep_.put()));
-        Check(device_->CreatePixelShader(edge.data(), edge.size(), nullptr, edge_.put()));
         D3D11_TEXTURE2D_DESC desc = {};
         desc.Width = width;
         desc.Height = height;
@@ -64,10 +63,6 @@ public:
     Pixels Crop(const Pixels& raw, int stride, const PrepConstants& constants) {
         BindSource(raw, stride);
         return Draw(prep_.get(), 1, constants);
-    }
-
-    Pixels Highlight(const GenieConstants& constants) {
-        return Draw(edge_.get(), 0, constants);
     }
 
     // At rest every transform must reproduce the original window. A single
@@ -169,7 +164,7 @@ private:
     ComPtr<ID3D11Texture2D> target_, staging_;
     ComPtr<ID3D11RenderTargetView> view_;
     ComPtr<ID3D11VertexShader> fullscreen_;
-    ComPtr<ID3D11PixelShader> prep_, edge_;
+    ComPtr<ID3D11PixelShader> prep_;
 };
 
 void VerifyCrop(Surface& surface) {
@@ -215,44 +210,14 @@ void VerifyRest(Surface& surface) {
     }
 }
 
-void VerifyHighlight(Surface& surface) {
-    for (int scale = 100; scale <= 200; scale += 25) {
-        for (int style = -1; style <= 5; ++style) {
-            for (float strength : {0.f, 1.f}) {
-                GenieConstants c = {};
-                c.win[0] = 1;
-                c.win[1] = 0.5f;
-                c.win[3] = strength;
-                c.params[0] = 0.5f;
-                c.params[1] = scale * 0.01f;
-                c.params[2] = static_cast<float>(style);
-                c.tex[0] = width;
-                c.tex[1] = height;
-                mw::CornerShape(12 * c.params[1], 0.6f, width, height, c.tex + 2, c.tex + 3);
-                const auto pixels = surface.Highlight(c);
-                if (pixels[0] || pixels[width * height / 2 + width / 2] ||
-                    (strength > 0 && !(pixels[width / 2] >> 24)))
-                    throw std::runtime_error("Expected a clear corner, clear centre and visible inner rim");
-                for (DWORD pixel : pixels) {
-                    const DWORD alpha = pixel >> 24;
-                    if ((!strength && pixel) || ((pixel >> 16) & 255) != alpha ||
-                        ((pixel >> 8) & 255) > alpha || (pixel & 255))
-                        throw std::runtime_error("Invalid premultiplied edge colour");
-                }
-            }
-        }
-    }
-}
-
 }  // namespace
 
 int main() {
     try {
         Surface surface;
         VerifyCrop(surface);
-        VerifyHighlight(surface);
         VerifyRest(surface);
-        std::puts("WARP: 12 crop/alpha and 70 switch cases passed at five scale factors.");
+        std::puts("WARP: 12 crop and alpha cases passed.");
         std::puts("WARP: six animation styles reproduced the source at rest.");
         return 0;
     } catch (const std::exception& e) {

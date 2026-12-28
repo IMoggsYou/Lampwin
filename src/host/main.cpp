@@ -32,7 +32,6 @@
 #include "host/widgets/widget_host.h"
 #include "host/widgets/widget_snapshot.h"
 #include "host/win_events.h"
-#include "host/window_frame.h"
 #include "version.h"
 
 namespace {
@@ -556,7 +555,6 @@ void App::OnPowerSetting(const POWERBROADCAST_SETTING* setting) {
     Log(L"settings: Windows energy saver %ls", on ? L"on" : L"off");
     settings_.SetEnergySaver(on);
     settings_.Publish();
-    if (!settings_.SwitchingEnabled()) renderer_.SwitchTo({});
 }
 
 void App::OnWidgetRequest(WPARAM request, LPARAM lp) {
@@ -641,7 +639,6 @@ void App::ApplyChanges(const HostSettings& before, bool fromWidget) {
     SettingsChanges change(before, after);
     if (change.language) i18n::Init(after.language);
     if (change.publish) settings_.Publish();
-    if (change.frames || !settings_.SwitchingEnabled()) renderer_.SwitchTo({});
     if (change.tray) UpdateTrayIcon();
     if (change.frames) RefreshWindowCorners();
     if (change.widgets && (!fromWidget || change.language || before.island.youtube != after.island.youtube))
@@ -660,46 +657,9 @@ void App::ApplyChanges(const HostSettings& before, bool fromWidget) {
 }
 
 void App::OnForeground() {
-    const Activation change = winEvents_.Consume();
-    if (!change.sequence) return;
+    // Focus alone never starts a window animation. The island still follows its monitor.
+    if (!winEvents_.Consume().sequence) return;
     if (settings_.Get().island.followActive) island_.ForegroundChanged();
-    const auto& id = change.target;
-    HWND h = id.hwnd;
-    auto reject = [&](const wchar_t* reason) {
-        if (h) TraceSwitch(change.sequence, id.pid, reason);
-        renderer_.SwitchTo({});
-    };
-    if (!h || !id.Current() || GetForegroundWindow() != h || !change.source.Current()) return reject(L"stale");
-    if (game_ || !settings_.AllowsActivation(id.pid)) return reject(L"policy");
-    if (renderer_.IsActive(h) || renderer_.IsActive(change.source.hwnd) ||
-        IsIconic(change.source.hwnd) || !IsWindowVisible(change.source.hwnd)) return reject(L"lifecycle");
-    DWORD cloak = 0;
-    if (!IsWindowVisible(h) || IsIconic(h) ||
-        (GetWindowLongW(h, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE)) ||
-        FAILED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof(cloak))) || cloak)
-        return reject(L"hidden");
-    SwitchCue cue;
-    cue.change = change;
-    if (!GetWindowRect(h, &cue.window) || (!RegionScreenRect(h, &cue.frame) &&
-        FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &cue.frame, sizeof(cue.frame)))))
-        return reject(L"bounds");
-    MONITORINFO mi = {sizeof(mi)};
-    if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONULL), &mi) ||
-        (EqualRect(&cue.frame, &mi.rcMonitor) && !IsZoomed(h)) ||
-        cue.frame.right - cue.frame.left < 64 || cue.frame.bottom - cue.frame.top < 48)
-        return reject(L"surface");
-    const auto& g = settings_.Get().genie;
-    cue.scale = WindowCorners(h, cue.radius, cue.smoothing);
-    cue.style = g.openEffect == MW_EFFECT_SHATTER ? kGenieShatter :
-                g.openEffect == MW_EFFECT_FRAGMENTS ? kGenieFragments :
-                g.openEffect == MW_EFFECT_ZOOM ? kGenieZoom :
-                g.openEffect == MW_EFFECT_SYSTEM ? -1 : g.style;
-    cue.color = GetSysColor(COLOR_HIGHLIGHT);
-    DWORD color;
-    BOOL opaque;
-    if (SUCCEEDED(DwmGetColorizationColor(&color, &opaque)))
-        cue.color = RGB((color >> 16) & 255, (color >> 8) & 255, color & 255);
-    renderer_.SwitchTo(cue);
 }
 
 void App::CheckGame() {
@@ -718,7 +678,6 @@ void App::CheckGame() {
     if (!mw::ProcessImageNames(pid, &names) || !IsLauncherGame(names)) return;
     game_ = OpenProcess(SYNCHRONIZE, FALSE, pid);
     if (game_) {
-        renderer_.SwitchTo({});
         injector_.SetPaused(true);
     }
 }
@@ -832,7 +791,6 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == taskbarCreatedMsg_ && msg) {
         // Explorer restarted: new tray, new taskbar buttons.
-        renderer_.SwitchTo({});
         winEvents_.Reset();
         AddTrayIcon();
         locator_.Invalidate();
@@ -929,7 +887,6 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 bool on = SystemAnimationsOn();
                 Log(L"settings: Windows animation effects %ls", on ? L"on" : L"off");
                 settings_.SetSystemAnimations(on);
-                if (!on) renderer_.SwitchTo({});
                 settings_.Publish();
             }
             [[fallthrough]];

@@ -12,7 +12,7 @@ internal static class SettingsTransferTests
     private const string Current = """
         {
           "settingsVersion": 3, "enabled": true, "language": "pl",
-          "genie": {"style": "classic", "durationMs": 700, "excludedPrograms": ["game.exe"]},
+          "genie": {"style": "classic", "durationMs": 700, "switchAnimations": true, "excludedPrograms": ["game.exe"]},
           "appIcons": {"enabled": true, "apps": {"discord.exe": "discord"}},
           "widgets": {"show": true, "items": [{"id": "w1", "type": "notes", "text": "milk"}]},
           "updates": {"check": false}

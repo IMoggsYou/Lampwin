@@ -122,16 +122,6 @@ void Renderer::Submit(GenieJob* job) {
     SetEvent(wake_);
 }
 
-void Renderer::SwitchTo(const SwitchCue& cue) {
-    AcquireSRWLockExclusive(&queueLock_);
-    const Activation replaced = cueChanged_ ? pendingCue_.change : Activation{};
-    pendingCue_ = cue;
-    cueChanged_ = true;
-    ReleaseSRWLockExclusive(&queueLock_);
-    if (wake_) SetEvent(wake_);
-    if (replaced.target.hwnd) TraceSwitch(replaced.sequence, replaced.target.pid, L"coalesced");
-}
-
 void Renderer::FailJob(GenieJob* job) {
     FinishWaiter(job);
 }
@@ -189,11 +179,8 @@ void Renderer::ThreadMain(std::promise<bool> ready) {
         std::vector<GenieJob*> jobs;
         AcquireSRWLockExclusive(&queueLock_);
         jobs.swap(queue_);
-        const SwitchCue cue = pendingCue_;
-        const bool changed = cueChanged_;
-        cueChanged_ = false;
         ReleaseSRWLockExclusive(&queueLock_);
-        if ((checkDevice_.exchange(false) || !jobs.empty() || changed) && DeviceLost()) RecoverDevice();
+        if ((checkDevice_.exchange(false) || !jobs.empty()) && DeviceLost()) RecoverDevice();
         if (retry_.Timeout(GetTickCount64()) == 0 && !stop_) {
             if (CreateDevice()) {
                 retry_.Ready();
@@ -210,9 +197,8 @@ void Renderer::ThreadMain(std::promise<bool> ready) {
             else StartJob(j, now);
         }
 
-        if (changed && !retry_.Pending()) StartSwitch(cue, now);
         PumpMessages();
-        if (anims_.empty() && superseded_.empty() && !accent_.slot) {
+        if (anims_.empty() && superseded_.empty()) {
             // Idle: sleep until a job arrives (no polling, no timer).
             const DWORD timeout = retry_.Timeout(GetTickCount64());
             if (MsgWaitForMultipleObjectsEx(1, &wake_, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
@@ -224,13 +210,12 @@ void Renderer::ThreadMain(std::promise<bool> ready) {
 
         QueryPerformanceCounter(&now);
         for (auto& a : anims_) StepAnim(a.get(), now);
-        if (accent_.slot) StepSwitch(now);
         if (DeviceLost()) {
             RecoverDevice();   // finishes every animation
             continue;
         }
         ProcessSuperseded(now, false);
-        if (anims_.empty() && !accent_.slot) {
+        if (anims_.empty()) {
             // Only superseded jobs left, waiting for their window to settle.
             if (superseded_.empty()) continue;
             if (MsgWaitForMultipleObjectsEx(1, &wake_, 15, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
@@ -259,7 +244,7 @@ void Renderer::ThreadMain(std::promise<bool> ready) {
                 ++i;
             }
         }
-        if (anims_.empty() && !accent_.slot) dcomp_->Commit();
+        if (anims_.empty()) dcomp_->Commit();
     }
 
     AbortAll();
@@ -413,7 +398,6 @@ void Renderer::DestroyDevice() {
     geniePS_.reset();
     shatterPS_.reset();
     shadowPS_.reset();
-    switchPS_.reset();
     prepPS_.reset();
     genieCB_.reset();
     prepCB_.reset();
@@ -451,7 +435,7 @@ bool Renderer::CompileShaders() {
     {
         // The blobs are objects of d3dcompiler_47.dll: release them before unloading it.
         // The same entry points are compiled by ctest (MACWIN_SHADERS in CMakeLists.txt).
-        ComPtr<ID3DBlob> vs, cvs, svs, xvs, ps, xps, sps, fvs, pps, focus;
+        ComPtr<ID3DBlob> vs, cvs, svs, xvs, ps, xps, sps, fvs, pps;
         ok = build("GenieVS", "vs_4_0", vs.put()) && build("ClassicVS", "vs_4_0", cvs.put()) &&
              build("ScaleVS", "vs_4_0", svs.put()) && build("ShatterVS", "vs_4_0", xvs.put()) &&
              build("GeniePS", "ps_4_0", ps.put()) && build("ShatterPS", "ps_4_0", xps.put()) &&
@@ -477,10 +461,6 @@ bool Renderer::CompileShaders() {
                  SUCCEEDED(device_->CreatePixelShader(pps->GetBufferPointer(), pps->GetBufferSize(), nullptr,
                                                       prepPS_.put()));
             if (!ok) Log(L"render: shader object creation failed");
-            if (ok && (!build("SwitchPS", "ps_4_0", focus.put()) ||
-                       FAILED(device_->CreatePixelShader(focus->GetBufferPointer(), focus->GetBufferSize(),
-                                                         nullptr, switchPS_.put()))))
-                Log(L"render: activation shader unavailable");
         }
     }
     FreeLibrary(compiler);
@@ -581,7 +561,7 @@ bool Renderer::PrepareSnapshot(GenieJob* job, SnapshotCache::Entry* out) {
 
 bool Renderer::SetupSlot(Slot* s) {
     s->hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT |
-                                  (s->accent ? 0 : WS_EX_TOPMOST) |
+                                  WS_EX_TOPMOST |
                                   WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                               MACWIN_GHOST_WNDCLASS, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr,
                               GetModuleHandleW(nullptr), nullptr);
@@ -619,7 +599,7 @@ bool Renderer::SetupSlot(Slot* s) {
 bool Renderer::CreateSlotTargets(Slot* s) {
     s->rtv.reset();
     s->msaa.reset();
-    if (!s->accent && msaaCount_ > 1) {
+    if (msaaCount_ > 1) {
         D3D11_TEXTURE2D_DESC td = {};
         td.Width = (UINT)s->allocW;
         td.Height = (UINT)s->allocH;
@@ -639,7 +619,7 @@ bool Renderer::CreateSlotTargets(Slot* s) {
 
 // Ghost windows are reused; buffers only ever grow (in 128 px steps), so a typical
 // animation reuses everything and starts without any allocation.
-Renderer::Slot* Renderer::AcquireSlot(int w, int h, bool accent) {
+Renderer::Slot* Renderer::AcquireSlot(int w, int h) {
     // Beyond what a texture can be: a bogus geometry, never worth a resize attempt.
     if (w <= 0 || h <= 0 || w > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || h > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
         Log(L"render: canvas %d x %d refused", w, h);
@@ -647,14 +627,13 @@ Renderer::Slot* Renderer::AcquireSlot(int w, int h, bool accent) {
     }
     Slot* s = nullptr;
     for (auto& candidate : slots_) {
-        if (!candidate->busy && candidate->accent == accent) {
+        if (!candidate->busy) {
             s = candidate.get();
             break;
         }
     }
     if (!s) {
         auto fresh = std::make_unique<Slot>();
-        fresh->accent = accent;
         if (!SetupSlot(fresh.get())) {
             if (fresh->hwnd) DestroyWindow(fresh->hwnd);
             return nullptr;
@@ -699,18 +678,7 @@ void Renderer::DropSlot(Slot* s) {
     }
 }
 
-namespace {
-constexpr float kSwitchMs = 150;
-float Smooth(float t) {
-    t = fmaxf(0, fminf(1, t));
-    return t * t * (3 - 2 * t);
-}
-float Strength(float from, float t) {
-    return (from + (1 - from) * Smooth(t / 0.24f)) * (1 - Smooth((t - 0.24f) / 0.76f));
-}
-}  // namespace
-
-void Renderer::ReportStats(PresentStats& stats, HWND hwnd, bool accent) {
+void Renderer::ReportStats(PresentStats& stats, HWND hwnd) {
     if (!TraceAnimations()) return;
     DWM_TIMING_INFO timing = {sizeof(timing)};
     const auto period = SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) ? timing.qpcRefreshPeriod : 0;
@@ -721,122 +689,11 @@ void Renderer::ReportStats(PresentStats& stats, HWND hwnd, bool accent) {
         (s->busy ? busyBytes : freeBytes) += bytes;
     }
     stats.Sort();
-    Log(L"trace=pacing hwnd=%p type=%ls intervals=%zu overflow=%u p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f "
+    Log(L"trace=pacing hwnd=%p type=window intervals=%zu overflow=%u p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f "
         L"period_ms=%.3f long=%d slots=%zu busy_bytes=%zu free_bytes=%zu", (void*)hwnd,
-        accent ? L"switch" : L"window", stats.intervals.size(), stats.overflow, Ms(stats.Percentile(50)),
+        stats.intervals.size(), stats.overflow, Ms(stats.Percentile(50)),
         Ms(stats.Percentile(95)), Ms(stats.Percentile(99)), Ms(period), stats.LongIntervals(period),
         slots_.size(), busyBytes, freeBytes);
-}
-
-void Renderer::EndSwitch(const wchar_t* reason) {
-    Slot* s = accent_.slot;
-    if (!s) return;
-    ShowWindow(s->hwnd, SW_HIDE);
-    s->busy = false;
-    accent_.slot = nullptr;
-    TraceSwitch(accent_.cue.change.sequence, accent_.cue.change.target.pid, reason, accent_.frames);
-    if (s->broken) DropSlot(s);
-    ReportStats(accent_.stats, accent_.cue.change.target.hwnd, true);
-}
-
-void Renderer::StartSwitch(const SwitchCue& cue, LARGE_INTEGER now) {
-    const auto& change = cue.change;
-    const auto& old = accent_.cue.change;
-    const float t = (float)Ms(now.QuadPart - accent_.start.QuadPart) / kSwitchMs;
-    const bool reverse = t < 1 && old.target == change.source && old.source == change.target;
-    const float phase = reverse ? accent_.phase + accent_.direction * t : 0;
-    const float direction = reverse ? -accent_.direction : 1;
-    const float strength = reverse ? Strength(accent_.strength, t) : 0;
-    EndSwitch(reverse ? L"reverse" : L"replace");
-    accent_ = {};
-    if (!change.target.hwnd) return;
-    auto reject = [&](const wchar_t* reason) {
-        TraceSwitch(change.sequence, change.target.pid, reason);
-    };
-    if (!switchPS_) return reject(L"shader");
-    if (!change.target.Current() || GetForegroundWindow() != change.target.hwnd) return reject(L"stale");
-    if (IsActive(change.target.hwnd)) return reject(L"lifecycle");
-    const RECT& r = cue.frame;
-    Slot* slot = AcquireSlot(r.right - r.left, r.bottom - r.top, true);
-    if (!slot) return reject(L"slot");
-    accent_ = {cue, slot, now, 0, phase, direction, strength, {}};
-}
-
-void Renderer::StepSwitch(LARGE_INTEGER now) {
-    auto& a = accent_;
-    const auto& change = a.cue.change;
-    const HWND h = change.target.hwnd;
-    const float t = (float)Ms(now.QuadPart - a.start.QuadPart) / kSwitchMs;
-    if (t >= 1) return EndSwitch(L"done");
-    RECT window;
-    DWORD cloak = 0;
-    if (!change.target.Current() || h != GetForegroundWindow() || !IsWindowVisible(h) || IsIconic(h) ||
-        IsActive(h) || !GetWindowRect(h, &window) || !EqualRect(&window, &a.cue.window) ||
-        FAILED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof(cloak))) || cloak)
-        return EndSwitch(L"cancel");
-    Slot* s = a.slot;
-    if (a.frames && GetWindow(h, GW_HWNDPREV) != s->hwnd) return EndSwitch(L"occluded");
-    const RECT& r = a.cue.frame;
-    const int w = r.right - r.left, height = r.bottom - r.top;
-    const COLORREF color = a.cue.color;
-    GenieConstants c = {};
-    c.win[0] = GetRValue(color) / 255.0f;
-    c.win[1] = GetGValue(color) / 255.0f;
-    c.win[2] = GetBValue(color) / 255.0f;
-    c.win[3] = Strength(a.strength, t);
-    c.params[0] = 0.5f - 0.5f * cosf(3.14159265f * (a.phase + a.direction * t));
-    c.params[1] = a.cue.scale;
-    c.params[2] = (float)a.cue.style;
-    c.tex[0] = (float)w;
-    c.tex[1] = (float)height;
-    mw::CornerShape(a.cue.radius, a.cue.smoothing, c.tex[0], c.tex[1], &c.tex[2], &c.tex[3]);
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(ctx_->Map(genieCB_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return EndSwitch(L"map");
-    memcpy(m.pData, &c, sizeof(c));
-    ctx_->Unmap(genieCB_.get(), 0);
-    const float clear[4] = {};
-    ctx_->OMSetRenderTargets(1, s->rtv.addr(), nullptr);
-    ctx_->ClearRenderTargetView(s->rtv.get(), clear);
-    ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-    ctx_->RSSetState(raster_.get());
-    ctx_->IASetInputLayout(nullptr);
-    ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx_->VSSetShader(fullscreenVS_.get(), nullptr, 0);
-    ctx_->PSSetShader(switchPS_.get(), nullptr, 0);
-    ctx_->PSSetConstantBuffers(0, 1, genieCB_.addr());
-    // Shade only four strips. The transparent centre never samples the app.
-    auto strip = [&](float x, float y, float width, float rows) {
-        D3D11_VIEWPORT viewport = {x, y, width, rows, 0, 1};
-        ctx_->RSSetViewports(1, &viewport);
-        ctx_->Draw(3, 0);
-    };
-    const float edge = ceilf(c.tex[2] + 14 * a.cue.scale);
-    if (2 * edge >= w || 2 * edge >= height) strip(0, 0, (float)w, (float)height);
-    else {
-        strip(0, 0, (float)w, edge);
-        strip(0, height - edge, (float)w, edge);
-        strip(0, edge, edge, height - 2 * edge);
-        strip(w - edge, edge, edge, height - 2 * edge);
-    }
-    if (s->swap->Present(0, 0) != S_OK) {
-        s->broken = true;
-        return EndSwitch(L"present");
-    }
-    if (TraceAnimations()) {
-        LARGE_INTEGER submitted;
-        QueryPerformanceCounter(&submitted);
-        a.stats.Record(submitted.QuadPart);
-    }
-    if (!a.frames) {
-        // Never promote the cue to the topmost band or move the real window.
-        HWND prev = GetWindow(h, GW_HWNDPREV);
-        if (!prev || (GetWindowLongW(prev, GWL_EXSTYLE) & WS_EX_TOPMOST)) prev = HWND_TOP;
-        if (GetForegroundWindow() != h || !SetWindowPos(s->hwnd, prev, r.left, r.top, w, height,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW) || GetWindow(h, GW_HWNDPREV) != s->hwnd)
-            return EndSwitch(L"placement");
-        if (TraceAnimations()) TraceSwitch(change.sequence, change.target.pid, L"start", -1, GetTickCount() - change.eventTime);
-    }
-    ++a.frames;
 }
 
 Renderer::Anim* Renderer::FindAnim(HWND hwnd) {
@@ -1162,11 +1019,10 @@ void Renderer::RetireAnim(Anim* a) {
     }
     for (GenieJob* w : a->waiters) FinishWaiter(w);
     a->waiters.clear();
-    ReportStats(a->stats, a->hwnd, false);
+    ReportStats(a->stats, a->hwnd);
 }
 
 void Renderer::AbortAll() {
-    EndSwitch(L"shutdown");
     for (auto& a : anims_) RetireAnim(a.get());
     anims_.clear();
     LARGE_INTEGER now;

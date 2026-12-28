@@ -1,9 +1,9 @@
 # Changelog
 
-All notable changes to MacWin are documented in this file.
+All notable changes to Lampwin are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and MacWin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and Lampwin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Every user-visible change gets a line under **[Unreleased]** in the same pull request;
 a release turns that section into the new version (see [AGENTS.md](AGENTS.md#releasing)).
 
@@ -11,14 +11,14 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ### Added
 
-- When you switch between open windows, a brief highlight follows the active
-  window's edge. You can turn it off independently in Animations. It follows
-  the Windows accessibility setting for motion.
 - Windows with a compatible custom frame, including the frame style used by
   Discord Phoenix, can use a custom radius while restored.
 
 ### Changed
 
+- Switching between open windows leaves their edges untouched, including with
+  settings saved by earlier 2.2 previews. Opening, closing, minimizing and
+  restoring windows keep their selected effects.
 - Use Tab and the arrow keys to select a style, schedule or temperature unit.
   The animation preview, Lampwin start control and links to the author and
   release page also work from the keyboard.

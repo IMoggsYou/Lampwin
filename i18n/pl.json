@@ -80,8 +80,6 @@
   "settings.animations.when.header": "Kiedy animować",
   "settings.animations.restore.title": "Przywracanie okien",
   "settings.animations.restore.description": "Okno wylatuje z paska zadań z powrotem na swoje miejsce.",
-  "settings.animations.switch.title": "Animacje podczas przełączania aplikacji",
-  "settings.animations.switch.description": "Przy przełączaniu między otwartymi oknami krawędzie aktywnego okna na chwilę się podświetlą.",
   "settings.animations.multiMonitor.title": "Wiele monitorów",
   "settings.animations.multiMonitor.description": "Eksperymentalne: dżin trafia do paska zadań na monitorze okna, a nie na głównym.",
   "settings.animations.followSystem.title": "Stosuj efekty animacji z Windows",

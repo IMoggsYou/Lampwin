@@ -80,8 +80,6 @@
   "settings.animations.when.header": "アニメーションするとき",
   "settings.animations.restore.title": "ウィンドウを元に戻す",
   "settings.animations.restore.description": "ウィンドウがタスク バーから元の位置に飛び出して戻ります。",
-  "settings.animations.switch.title": "アプリの切り替え時にアニメーションを表示",
-  "settings.animations.switch.description": "開いているウィンドウを切り替えると、アクティブなウィンドウの縁が一瞬光ります。",
   "settings.animations.multiMonitor.title": "複数のモニター",
   "settings.animations.multiMonitor.description": "試験的機能: ジニーがメイン モニターではなく、ウィンドウのあるモニターのタスク バーに向かいます。",
   "settings.animations.followSystem.title": "Windows のアニメーション効果に従う",

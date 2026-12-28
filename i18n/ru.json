@@ -80,8 +80,6 @@
   "settings.animations.when.header": "Когда анимировать",
   "settings.animations.restore.title": "Восстановление окон",
   "settings.animations.restore.description": "Окно вылетает из панели задач и возвращается на своё место.",
-  "settings.animations.switch.title": "Анимация переключения приложений",
-  "settings.animations.switch.description": "При переключении между открытыми окнами края активного окна ненадолго подсвечиваются.",
   "settings.animations.multiMonitor.title": "Несколько мониторов",
   "settings.animations.multiMonitor.description": "Экспериментально: джинн уходит в панель задач на мониторе окна, а не на основном.",
   "settings.animations.followSystem.title": "Следовать эффектам анимации Windows",

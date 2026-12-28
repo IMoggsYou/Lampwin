@@ -4,6 +4,7 @@ param(
     [string]$Bin = 'build/x64/bin',
     [string]$Output = 'build/snapshots',
     [switch]$ScaleMatrix,
+    [switch]$Media,
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,7 @@ $pages = @(0..10 | ForEach-Object { "page$_.png" }) + @(0..3 | ForEach-Object { 
 $manifest = [Collections.Generic.List[object]]::new()
 
 function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, [string[]]$Files, [switch]$Dark) {
+    $scales = $ScaleMatrix -and $Name -in 'settings-en','settings-pl'
     $folder = [IO.Path]::GetFullPath((Join-Path $Output $Name))
     if (!$VerifyOnly) {
         # A previous build must never supply missing images for this run.
@@ -20,7 +22,7 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         $exe = if ($Command -in '--snapshot','--record-preview') { 'MacWin.Settings.exe' } else { 'MacWin.exe' }
         $arguments = @($Command, ('"{0}"' -f $folder), '--lang', $Language)
         if ($Command -eq '--record-preview') { $arguments += @('--style', $Name) }
-        if ($Command -eq '--snapshot' -and $ScaleMatrix) { $arguments += '--snapshot-scales' }
+        if ($Command -eq '--snapshot' -and $scales) { $arguments += '--snapshot-scales' }
         if ($Dark) { $arguments += @('--theme', 'dark') }
         elseif ($Command -ne '--island-snapshot') { $arguments += @('--theme', 'light') }
         $process = Start-Process (Join-Path $Bin $exe) -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
@@ -36,7 +38,7 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         foreach ($id in 'animations','corners','widgets','island','desktop','icons','general','exclusions','privacy','tweaks','about') {
             if ($index.$id -notmatch '^page[0-9]+\.png$' -or
                 !(Test-Path -LiteralPath (Join-Path $folder $index.$id) -PathType Leaf)) { throw "Missing page $id" }
-            if ($ScaleMatrix) {
+            if ($scales) {
                 foreach ($scale in 100,125,150,175,200) {
                     $shot = Join-Path $folder "scale-$scale-$($index.$id)"
                     if (!(Test-Path -LiteralPath $shot -PathType Leaf)) { throw "Missing scaled page $shot" }
@@ -89,6 +91,19 @@ foreach ($style in 'shatter','fragments') {
     if ($style -eq 'shatter') { $firstStyle = $series }
     elseif ($series[29].sha256 -ne $firstStyle[29].sha256 -or $series[13].sha256 -eq $firstStyle[13].sha256) {
         throw 'Shard previews must have distinct motion and finish on the same clear background'
+    }
+}
+if ($Media) {
+    # Use the same binary as the tested pages. The language sheet has a fixed layout.
+    Test-SnapshotGroup en-dark --snapshot en $pages -Dark
+    foreach ($lang in 'ja','ar','hi','pl') {
+        Test-SnapshotGroup $lang --snapshot $lang $pages
+    }
+    $loop = @(0..206 | ForEach-Object { 'frame{0:0000}.png' -f $_ })
+    Test-SnapshotGroup modern --record-preview en $loop
+    $motion = @($manifest | Where-Object { $_.path.StartsWith('modern/') })
+    if ($motion.Count -ne $loop.Count -or @($motion.sha256 | Sort-Object -Unique).Count -lt 20) {
+        throw 'Missing or static genie preview'
     }
 }
 if (!$VerifyOnly) { $manifest | ConvertTo-Json | Set-Content (Join-Path $Output 'manifest.json') -Encoding utf8 }

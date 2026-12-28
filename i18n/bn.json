@@ -80,8 +80,6 @@
   "settings.animations.when.header": "কখন অ্যানিমেশন হবে",
   "settings.animations.restore.title": "উইন্ডো পুনরুদ্ধার",
   "settings.animations.restore.description": "উইন্ডোটি টাস্কবার থেকে উড়ে আগের জায়গায় ফিরে আসে।",
-  "settings.animations.switch.title": "অ্যাপ বদলানোর সময় অ্যানিমেশন",
-  "settings.animations.switch.description": "খোলা উইন্ডোগুলোর মধ্যে বদলানোর সময় সক্রিয় উইন্ডোর প্রান্তগুলো অল্প সময়ের জন্য উজ্জ্বল হয়।",
   "settings.animations.multiMonitor.title": "একাধিক মনিটর",
   "settings.animations.multiMonitor.description": "পরীক্ষামূলক: জিনি প্রধান মনিটরের বদলে উইন্ডোর মনিটরের টাস্কবারে যায়।",
   "settings.animations.followSystem.title": "Windows-এর অ্যানিমেশন ইফেক্ট মেনে চলুন",

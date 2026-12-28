@@ -134,12 +134,6 @@
                     <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding Restore}"/>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
-                <c:SettingRow Title="{l:Tr settings.animations.switch.title}"
-                              Description="{l:Tr settings.animations.switch.description}">
-                    <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding SwitchAnimations}"
-                              AutomationProperties.Name="{l:Tr settings.animations.switch.title}"/>
-                </c:SettingRow>
-                <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.animations.multiMonitor.title}"
                               Description="{l:Tr settings.animations.multiMonitor.description}">
                     <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding MultiMonitor}"/>
