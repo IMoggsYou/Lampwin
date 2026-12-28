@@ -44,7 +44,7 @@ public:
     enum Event : WPARAM { kStateChanged = 1, kInstallerReady = 2 };
 
     // Posts `msg` (wParam: Event) to `notify` when the state changes.
-    void Start(HWND notify, UINT msg);
+    void Start(HWND notify, UINT msg, const std::wstring& statePath = {});
     void Stop();
 
     // Ask GitHub now (manual) or if the last check is a day old (scheduled).
@@ -60,21 +60,24 @@ public:
     void ReleaseInstaller(bool deferred);
     bool ShouldNotify();             // a newly found version nobody was told about yet (true once)
     std::wstring UpdatedFrom();      // set once after an update: the version before it
-    void SetInstalling();            // the installer was started
+    bool SetInstalling();            // durably record intent before starting Setup
+    void ObserveInstaller(HANDLE process);  // takes ownership of the shell's process handle
     void SetFailed();
 
 private:
     void ThreadMain();
     void DoCheck(bool manual);
     void DoDownload();
-    void SetStatus(const std::wstring& status, bool notify = true);
+    bool SetStatus(const std::wstring& status, bool notify = true);
     void LoadState();
-    void SaveState();
+    bool SaveState();
 
     HWND notify_ = nullptr;
     UINT msg_ = 0;
     std::thread thread_;
     HANDLE wake_ = nullptr;
+    std::wstring statePath_;
+    std::atomic<HANDLE> installer_{nullptr};
     std::atomic<bool> stop_{false};
     volatile LONG wantCheck_ = 0;    // 1 scheduled, 2 manual
     volatile LONG wantDownload_ = 0;

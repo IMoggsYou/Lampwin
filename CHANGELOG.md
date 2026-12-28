@@ -36,6 +36,8 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ### Fixed
 
+- If an update exits before Lampwin can restart, Settings reports the failure
+  and lets you retry. Setup only launches when Lampwin can save the update state.
 - Setup checks whether the settings window can load .NET and keeps your
   update preferences unless you explicitly change them.
 - Removing current settings and logs during uninstall keeps the saved Windows

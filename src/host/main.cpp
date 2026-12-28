@@ -467,14 +467,18 @@ void App::RunInstaller() {
                                                           : L"/SILENT /SUPPRESSMSGBOXES /NORESTART";
     args += L" /LOG=\"" + LocalDataDir() + L"\\updates\\install.log\"";
     SHELLEXECUTEINFOW sei = {sizeof(sei)};
-    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = elevated_ ? L"open" : L"runas";   // the installer needs administrator rights
     sei.lpFile = path.c_str();
     sei.lpParameters = args.c_str();
     sei.nShow = SW_SHOWNORMAL;
-    updater_.SetInstalling();
+    if (!updater_.SetInstalling()) {
+        Log(L"update: cannot record installation state, launch cancelled");
+        return;
+    }
     if (ShellExecuteExW(&sei)) {
         Log(L"update: installer started");
+        updater_.ObserveInstaller(sei.hProcess);
         return;
     }
     DWORD err = GetLastError();

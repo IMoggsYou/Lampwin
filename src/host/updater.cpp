@@ -384,8 +384,9 @@ bool IsTrustedDownloadHost(const std::wstring& rawHost) {
 // Updater
 // ---------------------------------------------------------------------------
 
-void Updater::Start(HWND notify, UINT msg) {
+void Updater::Start(HWND notify, UINT msg, const std::wstring& statePath) {
     if (thread_.joinable()) return;
+    statePath_ = statePath.empty() ? StatePath() : statePath;
     stop_ = false;
     notify_ = notify;
     msg_ = msg;
@@ -412,6 +413,9 @@ void Updater::Stop() {
     stop_ = true;
     SetEvent(wake_);
     thread_.join();   // a download notices stop_ between 64 KB chunks
+    // Setup normally waits for this process to exit before replacing the files.
+    // Never join the installer or report that normal shutdown as a failed update.
+    if (HANDLE process = installer_.exchange(nullptr)) CloseHandle(process);
     ReleaseInstaller(false);
     CloseHandle(wake_);
     wake_ = nullptr;
@@ -496,8 +500,28 @@ std::wstring Updater::UpdatedFrom() {
     return from;
 }
 
-void Updater::SetInstalling() {
-    SetStatus(L"installing");
+bool Updater::SetInstalling() {
+    // ShellExecuteEx may pump messages while waiting for consent.
+    // A reentrant request must not overwrite the in-flight install.
+    if (installer_.load() || Status() == L"installing") return false;
+    if (!wake_ || stop_ || !SetStatus(L"installing")) {
+        SetFailed();
+        return false;
+    }
+    return true;
+}
+
+void Updater::ObserveInstaller(HANDLE process) {
+    HANDLE empty = nullptr;
+    if (!process || process == INVALID_HANDLE_VALUE || !wake_ || stop_ ||
+        !installer_.compare_exchange_strong(empty, process)) {
+        if (process && process != INVALID_HANDLE_VALUE) CloseHandle(process);
+        Log(L"update: no installer process to observe");
+        // The shell reported success. Without a handle we cannot tell whether
+        // setup is still replacing files. Keep the restart check armed.
+        return;
+    }
+    SetEvent(wake_);
 }
 
 void Updater::SetFailed() {
@@ -506,7 +530,21 @@ void Updater::SetFailed() {
 
 void Updater::ThreadMain() {
     while (!stop_) {
-        if (WaitForSingleObject(wake_, INFINITE) != WAIT_OBJECT_0) {
+        HANDLE handles[] = {wake_, installer_.load()};
+        DWORD wait = WaitForMultipleObjects(handles[1] ? 2 : 1, handles, FALSE, INFINITE);
+        if (stop_) break;
+        if (wait == WAIT_OBJECT_0 + 1) {
+            // Even a zero exit code cannot confirm an update while the old
+            // host still owns its executable. Success is checked on restart.
+            DWORD code = 0;
+            if (GetExitCodeProcess(handles[1], &code))
+                Log(L"update: setup exited before host shutdown (%lu)", code);
+            else Log(L"update: cannot read setup exit code (%lu)", GetLastError());
+            CloseHandle(installer_.exchange(nullptr));
+            if (!stop_) SetFailed();
+            continue;
+        }
+        if (wait != WAIT_OBJECT_0) {
             Log(L"update: wait failed (%lu)", GetLastError());
             stop_ = true;
             SetStatus(L"failed");
@@ -636,17 +674,18 @@ void Updater::DoDownload() {
     }
 }
 
-void Updater::SetStatus(const std::wstring& status, bool notify) {
+bool Updater::SetStatus(const std::wstring& status, bool notify) {
     AcquireSRWLockExclusive(&lock_);
     status_ = status;
     ReleaseSRWLockExclusive(&lock_);
-    SaveState();
+    const bool saved = SaveState();
     if (notify && notify_) PostMessageW(notify_, msg_, kStateChanged, 0);
+    return saved;
 }
 
 void Updater::LoadState() {
     std::wstring text;
-    HANDLE f = CreateFileW(StatePath().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+    HANDLE f = CreateFileW(statePath_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_EXISTING, 0, nullptr);
     if (f != INVALID_HANDLE_VALUE) {
         // Room for the release notes (kMaxNotesChars, escaped) and the rest.
@@ -672,10 +711,12 @@ void Updater::LoadState() {
     if (status_ == L"idle" || status_ == L"failedInstall") lastCheckFiletime_ = 0;
 }
 
-void Updater::SaveState() {
+bool Updater::SaveState() {
+    if (statePath_.empty()) return false;
     static SRWLOCK fileLock = SRWLOCK_INIT;
     AcquireSRWLockExclusive(&fileLock);   // order snapshots as well as file replacement
     AcquireSRWLockShared(&lock_);
+    const bool startingSetup = status_ == L"installing";
     std::wstring t = L"{\n";
     t += L"  \"status\": " + json::Quote(status_) + L",\n";
     t += L"  \"current\": " + json::Quote(MACWIN_VERSION_W) + L",\n";
@@ -692,13 +733,17 @@ void Updater::SaveState() {
     ReleaseSRWLockShared(&lock_);
 
     std::string bytes = Narrow(t);
-    std::wstring path = StatePath(), tmp = path + L".tmp";
+    const auto& path = statePath_;
+    std::wstring tmp = path + L".tmp";
+    bool saved = false;
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f != INVALID_HANDLE_VALUE) {
         DWORD written = 0;
         bool ok = WriteFile(f, bytes.data(), (DWORD)bytes.size(), &written, nullptr) && written == bytes.size();
+        if (ok && startingSetup) ok = FlushFileBuffers(f);
         CloseHandle(f);
-        if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        saved = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        if (!saved) {
             Log(L"update: state write failed (%lu)", GetLastError());
             DeleteFileW(tmp.c_str());
         }
@@ -706,4 +751,5 @@ void Updater::SaveState() {
         Log(L"update: cannot save state (%lu)", GetLastError());
     }
     ReleaseSRWLockExclusive(&fileLock);
+    return saved;
 }

@@ -44,6 +44,75 @@ int g_failures = 0;
         }                                                                 \
     } while (0)
 
+void TestInstallerExit() {
+    namespace fs = std::filesystem;
+    wchar_t temp[MAX_PATH], file[MAX_PATH], exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH) || !GetTempPathW(MAX_PATH, temp) ||
+        !GetTempFileNameW(temp, L"mwu", 0, file)) {
+        CHECK(false);
+        return;
+    }
+    const fs::path path(file);
+    auto recorded = [&](const char* status) {
+        std::ifstream input(path);
+        std::string contents(std::istreambuf_iterator<char>(input), {});
+        return contents.find(std::string("\"status\": \"") + status + "\"") != std::string::npos;
+    };
+    // The test executable exits immediately, without touching a real installation.
+    // Even an exit code of zero cannot confirm success if the old host never stopped.
+    for (int code : {0, 1, 5}) {
+        Updater updater;
+        updater.Start(nullptr, 0, file);
+        CHECK(updater.SetInstalling() && recorded("installing"));
+        STARTUPINFOW info = {sizeof(info)};
+        PROCESS_INFORMATION pi = {};
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --installer-result " + std::to_wstring(code);
+        if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &info, &pi)) {
+            CHECK(false);
+            updater.Stop();
+            break;
+        }
+        CloseHandle(pi.hThread);
+        updater.ObserveInstaller(pi.hProcess);
+        const auto limit = GetTickCount64() + 5000;
+        while (updater.Status() == L"installing" && GetTickCount64() < limit) Sleep(1);
+        updater.Stop();
+        CHECK(updater.Status() == L"failedInstall" && recorded("failedInstall"));
+    }
+    {
+        Updater updater;
+        updater.Start(nullptr, 0, file);
+        CHECK(updater.SetInstalling());
+        updater.ObserveInstaller(nullptr);
+        CHECK(!updater.SetInstalling() && updater.Status() == L"installing");
+        updater.Stop();
+        CHECK(recorded("installing"));
+    }
+    {
+        Updater updater;
+        updater.Start(nullptr, 0, file);
+        CHECK(updater.Status() != L"installing");
+        CHECK(updater.SetInstalling());
+        // A live process is still waiting for the host to quit. Stop must
+        // interrupt the wait and leave the restart check intact.
+        HANDLE running = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
+        CHECK(running);
+        updater.ObserveInstaller(running);
+        CHECK(!updater.SetInstalling() && updater.Status() == L"installing");
+        updater.Stop();
+        CHECK(recorded("installing"));
+        HANDLE lock = CreateFileW(file, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(lock != INVALID_HANDLE_VALUE);
+        Updater locked;
+        locked.Start(nullptr, 0, file);
+        CHECK(!locked.SetInstalling() && locked.Status() == L"failedInstall");
+        locked.Stop();
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        CHECK(recorded("installing"));
+    }
+    CHECK(DeleteFileW(file));
+}
+
 void TestVersions() {
     PresentStats frames;
     CHECK(frames.Percentile(95) == 0 && frames.LongIntervals(0) == -1);
@@ -891,12 +960,14 @@ void TestSun() {
 int RunSettingsWriter(const wchar_t* token);
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && wcscmp(argv[1], L"--installer-result") == 0) return _wtoi(argv[2]);
     if (argc == 3 && wcscmp(argv[1], L"--writer") == 0) return RunSettingsWriter(argv[2]);
     TestVersions();
     TestRelease();
     TestSums();
     TestHosts();
     TestCheckOutcome();
+    TestInstallerExit();
     TestLanguages();
     TestProgramLists();
     TestJson();
