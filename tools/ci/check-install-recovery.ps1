@@ -53,6 +53,37 @@ begin
   if not Ok then RaiseException(Detail);
 end;
 
+procedure TestFailedStaging(const Original: String);
+var
+  Hook64, Hook32, Digest64, Digest32, Damaged: String;
+  Locked: TFileStream;
+begin
+  Hook64 := Original + '\MacWinHook64.dll';
+  Hook32 := Original + '\MacWinHook32.dll';
+  Digest64 := GetSHA256OfFile(Hook64);
+  Digest32 := GetSHA256OfFile(Hook32);
+  // Reads succeed. The second rename fails while the x86 DLL is open.
+  Locked := TFileStream.Create(Hook32, fmOpenRead or fmShareDenyNone);
+  try
+    Require(not StagePrevious(Original), 'Unexpectedly moved an open DLL');
+    Require(RecoveryArmed and Missing(Hook64), 'Did not reach the second rename');
+    UndoReplacement;
+    Require(not RecoveryFailed and not RecoveryArmed, 'Failed to undo the first rename');
+    Require(SameDigest(Hook64, Digest64) and SameDigest(Hook32, Digest32), 'Changed a locked package');
+  finally
+    Locked.Free;
+  end;
+  Require(StagePrevious(Original), 'Could not stage after a lock');
+  Damaged := RecoveryDir + '\MacWin.Settings.dll';
+  Require(SaveStringToFile(Damaged, 'damaged', False), 'Could not damage staged data');
+  Require(not RestorePrevious, 'Accepted a corrupt recovery set');
+  Require(Missing(Hook64) and Missing(Hook32), 'Partially restored a corrupt set');
+  Require(CopyNew(Original + '\MacWin.Settings.dll', Damaged, False), 'Could not repair fixture');
+  UndoReplacement;
+  Require(not RecoveryFailed and not RecoveryArmed, 'Rollback failed after repair');
+  Require(SameDigest(Hook64, Digest64) and SameDigest(Hook32, Digest32), 'Lost a parked DLL');
+end;
+
 procedure CurStepChanged(Step: TSetupStep);
 var
   I: Integer;
@@ -63,6 +94,7 @@ begin
   Require(RemovePreferences('$profiles\Roaming', '$profiles\Local'), 'Profile cleanup failed');
   Require(RemovePreferences('$profiles\Roaming', '$profiles\Local'), 'Cleanup was not idempotent');
   Original := ExpandConstant('{app}');
+  TestFailedStaging(Original);
   Require(StagePrevious(Original), 'Could not stage installed program');
   Require(RecoveryArmed, 'No previous files collected');
   SetArrayLength(Old, GetArrayLength(OldNames));
@@ -108,6 +140,7 @@ $original = Get-PayloadManifest $live
 $tested = [int](Get-Content -Raw -LiteralPath (Join-Path $work 'tested.txt'))
 if ($tested -ne $original.Count) { throw "Only $tested of $($original.Count) files covered by Inno recovery." }
 Write-Output "Inno restored $tested interrupted files and preserved $($keep.Count) protected profile files."
+Write-Output 'Inno rolled back a locked second DLL and rejected corrupt recovery data before restoring any file.'
 foreach ($file in 'MacWin.exe','MacWin.Settings.exe','MacWin.Settings.dll','MacWin.Settings.deps.json',
                  'MacWin.Settings.runtimeconfig.json','MacWinHook64.dll','MacWinHook32.dll',
                  'MacWinHelper32.exe','MacWinTestWindow.exe','LICENSE.txt','NOTICE.txt') {
