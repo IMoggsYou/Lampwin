@@ -46,6 +46,17 @@ in the changelog. After packaging, CI and `tools/build-release.ps1` inspect
 the actual PE files for the expected version, publisher metadata and machine
 types. This metadata check does not verify a digital signature.
 
+For the reproducibility check, use Inno Setup 6.6.1 or later. Its
+[`notimestamp` file flag](https://jrsoftware.org/inno-setup/documentation/topic_filessection.htm)
+omits the source files' modification times. Older compilers keep the original
+file flags. LLVM-MinGW omits wall-clock timestamps from the PE headers.
+After a full build, run `./tools/ci/check-rebuild.ps1` in the same source
+checkout with the same compiler versions. A manual Build in Actions runs
+this check automatically. It uses fresh CMake directories and compares the
+SHA-256 of ten files and the unsigned installer. This checks repeatability
+on a single machine. NuGet caches and the .NET intermediate directory can
+be reused. Signed installers can differ because of the signature timestamp.
+
 ## Desktop runtime
 
 The installer probes the four published settings files using `--check-runtime`

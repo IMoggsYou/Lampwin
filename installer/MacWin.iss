@@ -76,23 +76,24 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl,languages\Japan
 [Tasks]
 Name: "autostart"; Description: "{cm:TaskAutostart}"; GroupDescription: "{cm:GroupStartup}"
 
+#include "FileFlags.iss"
 [Files]
-Source: "{#Bin}\MacWin.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\MacWinHook64.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
+Source: "{#Bin}\MacWin.exe"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "{#Bin}\MacWinHook64.dll"; DestDir: "{app}"; Flags: {#PayloadFlags} uninsrestartdelete
 ; 32-bit programs: the helper puts MacWinHook32.dll into them (drawing stays in MacWin.exe).
-Source: "{#Bin}\MacWinHook32.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
-Source: "{#Bin}\MacWinHelper32.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\MacWin.Settings.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\MacWin.Settings.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\MacWin.Settings.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\MacWin.Settings.deps.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\MacWinTestWindow.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\MacWinHook32.dll"; DestDir: "{app}"; Flags: {#PayloadFlags} uninsrestartdelete
+Source: "{#Bin}\MacWinHelper32.exe"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "{#Bin}\MacWin.Settings.exe"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "{#Bin}\MacWin.Settings.dll"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "{#Bin}\MacWin.Settings.runtimeconfig.json"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "{#Bin}\MacWin.Settings.deps.json"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "{#Bin}\MacWinTestWindow.exe"; DestDir: "{app}"; Flags: {#PayloadFlags}
 ; App icons that come with MacWin; the settings app imports them on its first start.
-Source: "{#Bin}\app-icons\*"; DestDir: "{app}\app-icons"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
-Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
-Source: "..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
-Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}"; DestName: "MinHook-LICENSE.txt"; Flags: ignoreversion
+Source: "{#Bin}\app-icons\*"; DestDir: "{app}\app-icons"; Flags: {#PayloadFlags} recursesubdirs skipifsourcedoesntexist
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: {#PayloadFlags}
+Source: "..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: {#PayloadFlags}
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: {#PayloadFlags}
+Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}"; DestName: "MinHook-LICENSE.txt"; Flags: {#PayloadFlags}
 
 [Icons]
 Name: "{autoprograms}\Lampwin"; Filename: "{app}\MacWin.Settings.exe"; Comment: "{cm:ShortcutComment}"

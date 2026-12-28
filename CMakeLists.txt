@@ -36,7 +36,8 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
                     -Wno-cast-function-type)
 # Everything is linked statically: the hook DLL is loaded into other programs and
 # must never drag libstdc++/libgcc/winpthread DLLs (or their versions) in with it.
-add_link_options(-static -static-libgcc -static-libstdc++ $<$<CONFIG:Release>:-s>)
+# Keep the wall clock out of PE headers built from identical objects.
+add_link_options(-static -static-libgcc -static-libstdc++ -Wl,--no-insert-timestamp $<$<CONFIG:Release>:-s>)
 
 configure_file(src/common/version.h.in ${CMAKE_BINARY_DIR}/gen/version.h @ONLY)
 include_directories(${CMAKE_BINARY_DIR}/gen)

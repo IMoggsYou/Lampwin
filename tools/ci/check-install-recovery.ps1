@@ -43,6 +43,7 @@ CloseApplications=no
 RestartApplications=no
 OutputDir=$work
 OutputBaseFilename=payload
+#include "$root\installer\FileFlags.iss"
 [Files]
 $files
 [Code]
