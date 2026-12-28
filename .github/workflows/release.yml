@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build.yml
 
   sign:
@@ -26,9 +27,12 @@ jobs:
     needs: build
     if: vars.SIGNPATH_ORGANIZATION_ID != ''
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Submit the installer and wait for the signed one
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -41,7 +45,7 @@ jobs:
           output-artifact-directory: signed
 
       - name: Upload the signed installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MacWinSetup-signed
           path: signed/MacWinSetup-*.exe
@@ -52,14 +56,19 @@ jobs:
     name: GitHub Release
     needs: [build, sign]
     # Signing is skipped while it isn't set up; when it is, a failed signing stops the release.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result != 'failure' }}
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          (needs.sign.result == 'success' ||
+           (needs.sign.result == 'skipped' && vars.SIGNPATH_ORGANIZATION_ID == '')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write        # create the release
       id-token: write        # sign the attestation
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Tag matches VERSION
         id: version
@@ -86,14 +95,14 @@ jobs:
 
       - name: Download the installer
         if: needs.sign.result != 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MacWinSetup
           path: dist
 
       - name: Download the signed installer
         if: needs.sign.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MacWinSetup-signed
           path: dist
@@ -110,7 +119,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/MacWinSetup-*.exe
 
