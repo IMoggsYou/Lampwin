@@ -75,7 +75,10 @@ Run `python tools/coauthors.py install` once per clone. This installs a reposito
 get one `Co-authored-by: Codex <267193182+codex@users.noreply.github.com>` trailer.
 For changes prepared by Codex and committed outside that session, set `LAMPWIN_CODEX=1`
 for the commit. Set it to `0` for human-only work in that session. Continue to use
-`git commit -s` and your normal signing settings.
+`git commit -s` and your normal signing settings. The hook keeps Codex last even
+when Git appends your sign-off. For a range consisting entirely of Codex-assisted
+work, run `python tools/coauthors.py check --every-commit BASE..HEAD` with the
+appropriate base revision. Omit the flag for mixed contributions.
 
 GitHub does not run local hooks when squashing. Prepare the proposed squash body in
 a UTF-8 file outside the source tree, including the final author's sign-off.

@@ -51,6 +51,11 @@ def prepare(message, additions):
         raise SystemExit("Cannot safely identify the trailer block. Review the message.")
     if not keep:
         return message
+    # git commit -s can append a sign-off after an existing co-author. Squashing
+    # can also bring in further authors after the first assisted commit.
+    if key(CODEX) in keep:
+        keep.pop(key(CODEX))
+        keep[key(CODEX)] = CODEX
     args = ["interpret-trailers", "--if-exists", "add", "--where", "end"]
     for line in keep.values():
         args.extend(["--trailer", line.decode("utf-8")])
@@ -79,6 +84,9 @@ def main():
         sub.add_argument("revision_range")
         if action == "squash":
             sub.add_argument("file", type=Path)
+        else:
+            sub.add_argument("--every-commit", action="store_true",
+                             help="Require a final Codex credit on each non-merge commit in an assisted-only range")
     args = cli.parse_args()
     if args.action == "install":
         return install()
@@ -86,12 +94,17 @@ def main():
         additions = [CODEX]
     else:
         additions = []
-        for sha in git("rev-list", "--reverse", "--no-merges", "--end-of-options", args.revision_range, "--").splitlines():
+        commits = git("rev-list", "--reverse", "--no-merges", "--end-of-options", args.revision_range, "--").splitlines()
+        if args.action == "check" and args.every_commit and not commits:
+            raise SystemExit("No non-merge commits to check.")
+        for sha in commits:
             lines = trailers(git("show", "-s", "--format=%B", sha.decode()))
             if args.action == "check":
                 credit = [line for line in lines if key(line) == key(CODEX)]
                 if credit and credit != [CODEX]:
                     raise SystemExit(f"Duplicate or incorrect Codex credit in {sha.decode()}")
+                if args.every_commit and lines[-1:] != [CODEX]:
+                    raise SystemExit(f"Missing final Codex credit in {sha.decode()}")
             additions.extend(lines)
         if args.action == "check":
             if os.environ.get("REQUIRE_CODEX") == "1" and CODEX not in additions:
