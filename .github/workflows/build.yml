@@ -117,6 +117,13 @@ jobs:
       - name: Installer (builds the x86 part too)
         run: cmake --build --preset x64 --target MacWinSetup
 
+      - name: Restore interrupted installer payloads in isolation
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/ci/check-install-recovery.ps1
+
       - name: Upload installer
         id: upload
         uses: actions/upload-artifact@v4
