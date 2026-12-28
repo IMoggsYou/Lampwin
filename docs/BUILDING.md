@@ -121,6 +121,15 @@ request and ends after the first successful Present and placement. The test
 does not run the host, activate the DLLs, check application exclusions or measure
 physical display latency. A missing desktop or DWM is reported as a skip.
 
+Manual Build runs on GitHub also start 30 fresh processes per architecture.
+Each opens two consecutive test windows on the same thread. A 64-bit observer
+records delivery of each out-of-context `EVENT_OBJECT_SHOW` on the same QPC
+clock as the client's `ShowWindow` entry, return and first `WM_PAINT` interval.
+The test checks all 120 identities and timestamp orderings. Counts and delay
+percentiles describe that worker only. This isolates notification timing.
+The probe cannot establish when the x86 helper is ready, when an animation
+request reaches the host, or when DWM displays the first frame.
+
 For an interactive test desktop, run **one** `MacWin.exe --trace-animations` and select
 custom open, minimize, restore and close animations. Use an empty output directory per run.
 

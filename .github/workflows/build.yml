@@ -139,6 +139,17 @@ jobs:
         shell: pwsh
         run: ./tools/ci/check-package.ps1
 
+      - name: Measure first and second window SHOW delivery on x64 and x86
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $bin = (Resolve-Path 'build/x64/bin').Path
+          & 'build/x64/tests/MacWinShowTiming.exe' "$bin\MacWinTestWindow.exe" "$bin\MacWinTestWindow32.exe"
+          exit $LASTEXITCODE
+
       - name: Compare a second build before signing
         if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 8

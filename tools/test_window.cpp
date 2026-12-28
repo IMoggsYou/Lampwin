@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <vector>
+#include "show_timing.h"
 
 int RunCornerTest(HINSTANCE hInst, bool quiet, bool snap);   // corner_test.cpp
 
@@ -36,6 +37,7 @@ int g_exitCode = 0;
 const UINT_PTR kTimer = 1;
 HANDLE g_trace = INVALID_HANDLE_VALUE;
 bool g_switchTest = false;
+ShowTiming* g_timing = nullptr;
 
 // Only test clients produce input records. The observer correlates the QPC clock
 // with the trace from the host, without adding any imports to a hook DLL.
@@ -125,7 +127,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             Record(hwnd, "switch");
             return SetForegroundWindow(peer);
         }
-        case WM_PAINT: Paint(hwnd); return 0;
+        case WM_PAINT:
+            if (g_timing && !g_timing->paint) {
+                g_timing->paint = ShowTick();
+                Paint(hwnd);
+                g_timing->painted = ShowTick();
+            } else {
+                Paint(hwnd);
+            }
+            return 0;
         case WM_ERASEBKGND: return 1;
         case WM_TIMER:
             if (wp == kTimer) Run(hwnd);
@@ -149,6 +159,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     if (wcsstr(cmdLine, L"--corners"))
         return RunCornerTest(hInst, wcsstr(cmdLine, L"--quiet") != nullptr, !wcsstr(cmdLine, L"--no-snap"));
     g_switchTest = wcsstr(cmdLine, L"--switch-test") != nullptr;
+    const bool timing = wcscmp(cmdLine, L"--show-timing") == 0;
+    if (timing && (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE ||
+                   !_wgetenv(L"GITHUB_ACTIONS"))) return 17;
     if (const wchar_t* path = _wgetenv(L"MACWIN_TEST_TRACE")) {
         g_trace = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (g_trace == INVALID_HANDLE_VALUE) return 14;
@@ -182,15 +195,28 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
     wc.lpszClassName = L"MacWinTestWindow";
     RegisterClassExW(&wc);
-    for (int round = 0; round < (openClose ? openClose : 1); ++round) {
-        if (round > 0) Sleep(700);
+    const int rounds = timing ? 2 : (openClose ? openClose : 1);
+    for (int round = 0; round < rounds; ++round) {
+        if (round > 0 && !timing) Sleep(700);
         g_next = 0;
         HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"MacWin – okno testowe", WS_OVERLAPPEDWINDOW,
                                     CW_USEDEFAULT, CW_USEDEFAULT, 900, 600, nullptr, nullptr, hInst, nullptr);
         if (!hwnd) return 15;
         Record(hwnd, "open");
+        ShowTiming times = {HandleToULong(hwnd), static_cast<DWORD>(round)};
+        if (timing) {
+            g_timing = &times;
+            times.show = ShowTick();
+        }
         ShowWindow(hwnd, SW_SHOWNORMAL);
+        if (timing) times.returned = ShowTick();
         UpdateWindow(hwnd);
+        if (timing) {
+            g_timing = nullptr;
+            DWORD written = 0;
+            if (!times.painted || !WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), &times, sizeof(times),
+                                              &written, nullptr) || written != sizeof(times)) return 18;
+        }
         if (g_switchTest) {
             SetForegroundWindow(hwnd);
             Record(hwnd, "ready");
