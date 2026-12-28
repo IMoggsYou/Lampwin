@@ -115,9 +115,25 @@ jobs:
           retention-days: 14
 
       - name: Installer (builds the x86 part too)
+        id: installer
         run: cmake --build --preset x64 --target MacWinSetup
 
+      - name: Verify foreground events across x64 and x86
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $bin = (Resolve-Path 'build/x64/bin').Path
+          & 'build/x64/tests/MacWinActivationTests.exe' "$bin\MacWinTestWindow.exe" "$bin\MacWinTestWindow32.exe"
+          if ($LASTEXITCODE -eq 77) {
+            Write-Output '::warning::Foreground test skipped because this worker has no usable desktop or DWM.'
+            exit 0
+          }
+          exit $LASTEXITCODE
+
       - name: Restore interrupted installer payloads in isolation
+        if: "!cancelled() && steps.installer.outcome == 'success'"
         timeout-minutes: 5
         shell: pwsh
         env:
