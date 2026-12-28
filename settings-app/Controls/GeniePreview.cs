@@ -4,7 +4,6 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
@@ -104,8 +103,6 @@ public sealed class GeniePreview : Grid
     public GeniePreview()
     {
         ClipToBounds = true;
-        Cursor = Cursors.Hand;
-        ToolTip = Loc.T("settings.animations.preview.tooltip");
 
         _scene.Children.Add(_wallpaper);
 
@@ -154,7 +151,6 @@ public sealed class GeniePreview : Grid
         };
 
         ApplyTheme();
-        MouseLeftButtonUp += (_, _) => Reverse();
         IsVisibleChanged += (_, _) => UpdateRunning();
         Loaded += (_, _) =>
         {
@@ -194,6 +190,7 @@ public sealed class GeniePreview : Grid
     {
         // Windows' animation effects off: the preview shows the window at rest.
         bool run = force && IsLoaded && IsVisible && Motion.On;
+        IsEnabled = run;
         if (run != _running)
         {
             _running = run;
@@ -293,8 +290,9 @@ public sealed class GeniePreview : Grid
     }
 
     /// <summary>Turns the genie around from where it is (or starts it when at rest).</summary>
-    private void Reverse()
+    internal void Reverse()
     {
+        if (!_running) return;
         double now = _clock.Elapsed.TotalMilliseconds;
         if (_phase is Phase.Shattering or Phase.Zooming or Phase.Returning || _afterDemo) return;
         switch (_phase)

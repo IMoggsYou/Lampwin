@@ -3,6 +3,7 @@
 param(
     [string]$Bin = 'build/x64/bin',
     [string]$Output = 'build/snapshots',
+    [switch]$ScaleMatrix,
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,7 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         $exe = if ($Command -in '--snapshot','--record-preview') { 'MacWin.Settings.exe' } else { 'MacWin.exe' }
         $arguments = @($Command, ('"{0}"' -f $folder), '--lang', $Language)
         if ($Command -eq '--record-preview') { $arguments += @('--style', $Name) }
+        if ($Command -eq '--snapshot' -and $ScaleMatrix) { $arguments += '--snapshot-scales' }
         if ($Dark) { $arguments += @('--theme', 'dark') }
         elseif ($Command -ne '--island-snapshot') { $arguments += @('--theme', 'light') }
         $process = Start-Process (Join-Path $Bin $exe) -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
@@ -34,6 +36,12 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         foreach ($id in 'animations','corners','widgets','island','desktop','icons','general','exclusions','privacy','tweaks','about') {
             if ($index.$id -notmatch '^page[0-9]+\.png$' -or
                 !(Test-Path -LiteralPath (Join-Path $folder $index.$id) -PathType Leaf)) { throw "Missing page $id" }
+            if ($ScaleMatrix) {
+                foreach ($scale in 100,125,150,175,200) {
+                    $shot = Join-Path $folder "scale-$scale-$($index.$id)"
+                    if (!(Test-Path -LiteralPath $shot -PathType Leaf)) { throw "Missing scaled page $shot" }
+                }
+            }
         }
     }
     foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.png' -File) {
@@ -41,6 +49,12 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         try {
             if ($image.RawFormat.Guid -ne [Drawing.Imaging.ImageFormat]::Png.Guid -or
                 $image.Width -lt 640 -or $image.Height -lt 400) { throw "Invalid PNG $file" }
+            if ($file.Name -match '^scale-(\d+)-page\d+\.png$') {
+                $factor = [int]$Matches[1] / 100.0
+                if ($image.Width -ne [Math]::Round(880 * $factor) -or $image.Height -ne [Math]::Round(640 * $factor)) {
+                    throw "Wrong scale for $file ($($image.Width) x $($image.Height))"
+                }
+            }
             # Sample the interior too. Empty renders can have a valid header and a large file size.
             $colors = [Collections.Generic.HashSet[int]]::new()
             for ($y = 1; $y -lt $image.Height; $y += 13) {

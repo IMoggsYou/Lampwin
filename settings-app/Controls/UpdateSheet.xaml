@@ -47,9 +47,9 @@
                     </Border>
 
                     <DockPanel Margin="2,12,2,0">
-                        <TextBlock x:Name="ReleasePage" DockPanel.Dock="Right" Style="{StaticResource LinkText}"
-                                   FontSize="12" VerticalAlignment="Center" Text="{l:Tr settings.update.releasePage}"
-                                   MouseLeftButtonUp="ReleasePage_Click"/>
+                        <Button x:Name="ReleasePage" DockPanel.Dock="Right" Style="{StaticResource LinkButton}"
+                                FontSize="12" VerticalAlignment="Center" Content="{l:Tr settings.update.releasePage}"
+                                Click="ReleasePage_Click"/>
                         <ToggleButton x:Name="NotesToggle" Style="{StaticResource DisclosureButton}"
                                       HorizontalAlignment="Left" Checked="NotesToggle_Changed"
                                       Unchecked="NotesToggle_Changed"/>

@@ -2,8 +2,8 @@
 // MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -30,7 +30,7 @@ public sealed class SegmentedControl : Border
     private readonly Grid _grid = new();
     private readonly Border _pill;
     private readonly TranslateTransform _pillShift = new();
-    private readonly List<TextBlock> _labels = new();
+    private readonly List<RadioButton> _options = new();
 
     public int SelectedIndex
     {
@@ -56,7 +56,7 @@ public sealed class SegmentedControl : Border
     {
         CornerRadius = new CornerRadius(7);
         Padding = new Thickness(2);
-        Height = 28;
+        MinHeight = 28;
         SetResourceReference(BackgroundProperty, "Brush.SegmentBg");
         _pill = new Border
         {
@@ -73,8 +73,8 @@ public sealed class SegmentedControl : Border
 
     private void Build()
     {
-        foreach (var label in _labels) _grid.Children.Remove((UIElement)label.Parent);
-        _labels.Clear();
+        foreach (var option in _options) _grid.Children.Remove(option);
+        _options.Clear();
         _grid.ColumnDefinitions.Clear();
         const StringSplitOptions split = StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries;
         var titles = ItemKeys.Length > 0
@@ -83,23 +83,52 @@ public sealed class SegmentedControl : Border
         for (int i = 0; i < titles.Length; i++)
         {
             _grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var text = new TextBlock
+            var option = new RadioButton
             {
-                Text = titles[i],
+                Content = titles[i],
                 FontSize = 12.5,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
             };
-            var hit = new Border { Background = Brushes.Transparent, Child = text, Cursor = Cursors.Hand };
+            option.SetResourceReference(StyleProperty, "SegmentOption");
+            AutomationProperties.SetName(option, titles[i]);
             int index = i;
-            hit.MouseLeftButtonUp += (_, _) => SelectedIndex = index;
-            Grid.SetColumn(hit, i);
-            _grid.Children.Add(hit);
-            _labels.Add(text);
+            option.Checked += (_, _) =>
+            {
+                if (SelectedIndex != index) SetCurrentValue(SelectedIndexProperty, index);
+            };
+            option.PreviewKeyDown += (_, e) =>
+            {
+                if (Keyboard.Modifiers != ModifierKeys.None) return;
+                int next = Navigate(index, _options.Count, e.Key, FlowDirection);
+                if (next < 0) return;
+                e.Handled = true;
+                _options[next].Focus();
+                _options[next].IsChecked = true;
+            };
+            Grid.SetColumn(option, i);
+            _grid.Children.Add(option);
+            _options.Add(option);
         }
         Grid.SetColumnSpan(_pill, Math.Max(1, titles.Length));
         InvalidateMeasure();
         UpdatePill(animate: false);
+    }
+
+    // One Tab stop per group. Only the horizontal arrows mirror in RTL.
+    internal static int Navigate(int index, int count, Key key, FlowDirection flow)
+    {
+        int right = flow == FlowDirection.RightToLeft ? -1 : 1;
+        if (count < 1) return -1;
+        return key switch
+        {
+            Key.Right => (index + right + count) % count,
+            Key.Left => (index - right + count) % count,
+            Key.Down => (index + 1) % count,
+            Key.Up => (index + count - 1) % count,
+            Key.Home => 0,
+            Key.End => count - 1,
+            Key.Enter => index,
+            _ => -1,
+        };
     }
 
     // Equal segments, each as wide as the longest title (measured semibold, the way the
@@ -108,26 +137,32 @@ public sealed class SegmentedControl : Border
     {
         Size size = base.MeasureOverride(constraint);
         double widest = 0;
-        foreach (var label in _labels)
+        foreach (var label in _options)
         {
-            var text = new FormattedText(label.Text, System.Globalization.CultureInfo.CurrentUICulture, Loc.FlowDirection,
+            var text = new FormattedText((string)label.Content, System.Globalization.CultureInfo.CurrentUICulture, Loc.FlowDirection,
                                          new Typeface(label.FontFamily, label.FontStyle, FontWeights.SemiBold, label.FontStretch),
                                          label.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             widest = Math.Max(widest, text.WidthIncludingTrailingWhitespace);
         }
-        double wanted = _labels.Count * Math.Ceiling(widest + 24) + Padding.Left + Padding.Right;
+        double wanted = _options.Count * Math.Ceiling(widest + 24) + Padding.Left + Padding.Right;
         return new Size(Math.Min(Math.Max(size.Width, wanted), constraint.Width), size.Height);
     }
 
     private void UpdatePill(bool animate)
     {
-        int count = Math.Max(1, _labels.Count);
+        int count = _options.Count;
+        if (count == 0) return;
+        for (int i = 0; i < count; i++)
+        {
+            _options[i].IsTabStop = i == Math.Clamp(SelectedIndex, 0, count - 1);
+            _options[i].IsChecked = i == SelectedIndex;
+        }
         double inner = ActualWidth - Padding.Left - Padding.Right;
         if (inner <= 0) return;
         double segment = inner / count;
         _pill.Width = segment;
         double x = segment * Math.Clamp(SelectedIndex, 0, count - 1);
-        if (animate)
+        if (animate && Motion.On)
         {
             var anim = new DoubleAnimation(x, TimeSpan.FromMilliseconds(280))
             {
@@ -139,11 +174,6 @@ public sealed class SegmentedControl : Border
         {
             _pillShift.BeginAnimation(TranslateTransform.XProperty, null);
             _pillShift.X = x;
-        }
-        for (int i = 0; i < _labels.Count; i++)
-        {
-            _labels[i].SetResourceReference(TextBlock.ForegroundProperty, i == SelectedIndex ? "Brush.Text" : "Brush.TextSecondary");
-            _labels[i].FontWeight = i == SelectedIndex ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
 }

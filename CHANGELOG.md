@@ -19,6 +19,9 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ### Changed
 
+- Use Tab and the arrow keys to select a style, schedule or temperature unit.
+  The animation preview, Lampwin start control and links to the author and
+  release page also work from the keyboard.
 - Window buttons have larger click targets and keyboard support. Settings now
   have clearer focus outlines, stronger contrast and shorter page transitions
   that respect the Windows animation preference.

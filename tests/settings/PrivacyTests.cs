@@ -16,6 +16,7 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--controls"]) return ControlTests.Run();
         if (args is ["--writers", var host]) return ConcurrentSettingsTests.Run(host);
         if (args is ["--writer", var token]) return ConcurrentSettingsTests.Writer(token);
         string repo = args.Length > 0 ? args[0] : Directory.GetCurrentDirectory();

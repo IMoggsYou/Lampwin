@@ -14,8 +14,8 @@
             <TextBlock Text="{l:Tr settings.about.tagline}" HorizontalAlignment="Center" Margin="0,8,0,0"
                        TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Brush.TextSecondary}"/>
             <!-- Required by the license (NOTICE, GPL section 7(b)): keep the author's name here. -->
-            <TextBlock x:Name="AuthorText" HorizontalAlignment="Center" Margin="0,6,0,0" Style="{StaticResource LinkText}"
-                       MouseLeftButtonUp="Author_Click"/>
+            <Button x:Name="AuthorText" HorizontalAlignment="Center" Margin="0,6,0,0" Style="{StaticResource LinkButton}"
+                    Click="Author_Click"/>
         </StackPanel>
 
         <TextBlock Style="{StaticResource Text.GroupHeader}" Text="{l:Tr settings.about.project.header}"/>

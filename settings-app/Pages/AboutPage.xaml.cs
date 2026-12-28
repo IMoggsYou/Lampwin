@@ -12,7 +12,7 @@ public partial class AboutPage : UserControl
     {
         InitializeComponent();
         VersionText.Text = Loc.F("settings.about.version", Project.Version);
-        AuthorText.Text = Loc.F("settings.about.author", Project.Author);
+        AuthorText.Content = Loc.F("settings.about.author", Project.Author);
     }
 
     private void Author_Click(object sender, RoutedEventArgs e) => HostControl.OpenUrl(Project.AuthorUrl);

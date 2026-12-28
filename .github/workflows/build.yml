@@ -118,7 +118,7 @@ jobs:
       - name: Snapshots (settings window, widgets, island)
         timeout-minutes: 6
         shell: pwsh
-        run: ./tools/check-snapshots.ps1
+        run: ./tools/check-snapshots.ps1 -ScaleMatrix
 
       - name: Upload snapshots
         if: success() || failure()

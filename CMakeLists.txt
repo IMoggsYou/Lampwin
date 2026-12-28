@@ -261,6 +261,8 @@ if(MACWIN_BITS EQUAL 64)
       COMMENT "Building the settings app tests"
       VERBATIM)
     add_test(NAME settings COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe ${CMAKE_SOURCE_DIR})
+    add_test(NAME settings-controls COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe --controls)
+    set_tests_properties(settings-controls PROPERTIES TIMEOUT 30)
     add_test(NAME settings-writers COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe
              --writers $<TARGET_FILE:MacWinTests>)
     set_tests_properties(settings-writers PROPERTIES TIMEOUT 180)

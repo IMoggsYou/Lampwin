@@ -11,6 +11,8 @@ public partial class AnimationsPage : UserControl
 {
     private SettingsModel? _model;
 
+    private void Preview_Click(object sender, RoutedEventArgs e) => Preview.Reverse();
+
     public AnimationsPage()
     {
         InitializeComponent();

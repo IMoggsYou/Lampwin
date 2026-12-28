@@ -74,14 +74,15 @@
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
-            <Border x:Name="StatusPill" Grid.Row="3" Margin="12" Padding="10,7" CornerRadius="8"
-                    Background="{DynamicResource Brush.SidebarHover}" MouseLeftButtonUp="StatusPill_Click">
+            <Button x:Name="StatusPill" Grid.Row="3" Margin="12" Padding="10,7" Style="{StaticResource InlineAction}"
+                    AutomationProperties.Name="{Binding Text, ElementName=StatusText}"
+                    Background="{DynamicResource Brush.SidebarHover}" Click="StatusPill_Click">
                 <DockPanel>
                     <Ellipse x:Name="StatusDot" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center"/>
                     <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"
                                Foreground="{DynamicResource Brush.TextSecondary}"/>
                 </DockPanel>
-            </Border>
+            </Button>
         </Grid>
         <Rectangle Grid.Column="0" Width="1" HorizontalAlignment="Right" Fill="{DynamicResource Brush.Separator}"/>
 

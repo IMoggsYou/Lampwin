@@ -293,7 +293,7 @@ public partial class MainWindow : Window
         bool running = HostControl.IsRunning;
         StatusDot.SetResourceReference(Shape.FillProperty, running ? "Brush.Good" : "Brush.Bad");
         StatusText.Text = Loc.T(running ? "settings.status.running" : "settings.status.stopped");
-        StatusPill.Cursor = running ? null : System.Windows.Input.Cursors.Hand;
+        StatusPill.IsEnabled = !running;
         if (IsLoaded) OfferUpdate();
     }
 
@@ -329,9 +329,9 @@ public partial class MainWindow : Window
         if (!UpdateSheet.IsOpen) UpdateSheet.Show(update);
     }
 
-    private void StatusPill_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void StatusPill_Click(object sender, RoutedEventArgs e)
     {
-        if (!HostControl.IsRunning) HostControl.Start();
+        if (_snapshotDir is null && !HostControl.IsRunning) HostControl.Start();
     }
 
     // macOS-like appearance: a quick fade with a slight zoom.
@@ -433,12 +433,23 @@ public partial class MainWindow : Window
                           .ToDictionary(entry => entry.Id, entry => entry.File);
         await File.WriteAllTextAsync(System.IO.Path.Combine(dir, "pages.json"),
                                      System.Text.Json.JsonSerializer.Serialize(pages));
+        bool scaleMatrix = Environment.GetCommandLineArgs().Contains("--snapshot-scales");
         await Task.Delay(300);
         for (int i = 0; i < _items.Count; i++)
         {
             Nav.SelectedIndex = i;
             await Task.Delay(i == 0 ? 400 : 1100);
             await Capture(dir, $"page{i}.png");
+            if (scaleMatrix)
+            {
+                // Render the live WPF drawing tree at each target density. This
+                // does not change Windows DPI or simulate a monitor transition.
+                foreach (int percent in new[] { 100, 125, 150, 175, 200 })
+                {
+                    var target = new DpiScale(percent / 100.0, percent / 100.0);
+                    await Capture(dir, $"scale-{percent}-page{i}.png", target);
+                }
+            }
             if (Scroller.ScrollableHeight > 0)
             {
                 Scroller.ScrollToEnd();   // SmoothScroll animates there
@@ -492,11 +503,12 @@ public partial class MainWindow : Window
           under the desktop widgets; the animation now covers them from the first frame.
         """;
 
-    private async Task Capture(string dir, string name)
+    private async Task Capture(string dir, string name, DpiScale? density = null)
     {
         {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            int w = (int)(Root.ActualWidth * dpi.DpiScaleX), h = (int)(Root.ActualHeight * dpi.DpiScaleY);
+            var dpi = density ?? VisualTreeHelper.GetDpi(this);
+            int w = (int)Math.Round(Root.ActualWidth * dpi.DpiScaleX);
+            int h = (int)Math.Round(Root.ActualHeight * dpi.DpiScaleY);
             // Root rendered directly (a VisualBrush would drop the 3D preview), then laid
             // over a plain color standing in for the desktop, so the corners show.
             var content = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);

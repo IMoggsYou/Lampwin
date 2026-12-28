@@ -129,7 +129,7 @@ python tools/check-animations.py open-close --arch x64 --output build/check-open
 python tools/check-animations.py cycle --rounds 1 --arch x86 --output build/check-cycle
 python tools/check-animations.py rapid --output build/check-rapid
 python tools/check-switching.py --rounds 100 --expect on --interval-ms 90 --wait-focus 5 --output build/check-focus
-./tools/check-snapshots.ps1 -Output build/check-images
+./tools/check-snapshots.ps1 -Output build/check-images -ScaleMatrix
 ```
 
 The animation checks pair test actions with the host's QPC timestamps and report
@@ -141,6 +141,10 @@ unexpected lifecycle requests. It does not simulate Alt+Tab or taskbar clicks.
 Displayed frames, image quality and actual display latency still need a separate
 screen recording or compositor trace. The snapshot check requires all settings
 pages, sample dialogs, preview frames, both widget sheets and both island sheets.
+With `-ScaleMatrix`, each of the 11 settings pages is also drawn in the light
+and dark runs at 100%, 125%, 150%, 175% and 200% raster density. These images
+come from the WPF visual tree. Check real layout reflow and monitor changes
+separately on a per-monitor DPI desktop.
 
 - In a traced run, each finished effect also logs a `trace=pacing` record. The
   interval percentiles use successive successful Present returns for that effect.
