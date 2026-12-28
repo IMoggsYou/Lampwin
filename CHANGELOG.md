@@ -30,11 +30,14 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ### Security
 
+- Setup verifies the Microsoft Windows Desktop Runtime download before running it.
 - The updater checks the installer name, release tag, download paths and a unique
   checksum. It keeps the verified file locked against changes until launch.
 
 ### Fixed
 
+- Setup checks whether the settings window can load .NET and keeps your
+  update preferences unless you explicitly change them.
 - Removing current settings and logs during uninstall keeps the saved Windows
   preferences, shortcut backups and imported icons. Lampwin skips profile
   cleanup when the administrator and the signed-in user differ.

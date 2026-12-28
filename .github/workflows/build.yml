@@ -98,6 +98,13 @@ jobs:
       - name: Tests
         run: ctest --test-dir build/x64 --output-on-failure
 
+      - name: Verify the Windows Desktop runtime probe and download
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/ci/check-runtime.ps1
+
       # Pictures of every settings page, widget and island view, to look at in a pull request (Lampwin
       # isn't running here: the settings window, the widgets and the island draw sample data).
       - name: Snapshots (settings window, widgets, island)

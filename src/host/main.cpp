@@ -1089,6 +1089,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         auto directory = value(L"--prepare-install");
         return directory.empty() ? 1 : QuitRunning(directory);
     }
+    if (has(L"--query-updates")) {
+        using Choice = SettingsStore::UpdateChoice;
+        if (!maintenance::SameProfile(CurrentUserSid(), SessionUserSid(false))) return (int)Choice::Unknown;
+        const auto folder = RoamingDataDir();
+        if (folder.empty()) return (int)Choice::Unknown;
+        return (int)SettingsStore(folder + L"\\settings.json").ReadUpdateChoice();
+    }
     if (has(L"--same-profile"))
         return maintenance::SameProfile(CurrentUserSid(), SessionUserSid(false)) ? 0 : 1;
     if (has(L"--quit")) return QuitRunning();

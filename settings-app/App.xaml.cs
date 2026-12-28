@@ -21,6 +21,18 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Setup must verify that the real x64 WPF host can load. Do this before
+        // touching preferences, registering the singleton or displaying a window.
+        if (e.Args is ["--check-runtime"])
+        {
+            static bool StableVersion(string path) =>
+                Version.TryParse(Path.GetFileName(Path.GetDirectoryName(path)), out var version) &&
+                version is { Major: 10, Minor: 0, Build: >= 0 };
+            Shutdown(Environment.Is64BitProcess && StableVersion(typeof(Application).Assembly.Location) &&
+                     StableVersion(typeof(object).Assembly.Location) ? 0 : 1);
+            return;
+        }
+
         // A bug in this window must never take it down with unsaved changes: log it,
         // tell the user once, keep going.
         DispatcherUnhandledException += (_, args) =>

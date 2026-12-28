@@ -275,6 +275,19 @@ void TestSettingsFiles() {
     };
     const std::string valid = R"({"settingsVersion":2,"language":"pl","future":{"id":17}})";
     SettingsStore store(file);
+    using Choice = SettingsStore::UpdateChoice;
+    write("{\"updates\": {\r\n \"autoInstall\"\t:\nfalse}, \"settingsVersion\":1}");
+    const auto untouched = read();
+    CHECK(store.ReadUpdateChoice() == Choice::Manual && read() == untouched);
+    write(R"({"other":{"autoInstall":false},"updates":{"check":true}})");
+    CHECK(store.ReadUpdateChoice() == Choice::Automatic);
+    write(R"({"updates":{"check":false,"autoInstall":true}})");
+    CHECK(store.ReadUpdateChoice() == Choice::Disabled);
+    for (const auto* invalid : {R"({"updates":{"autoInstall":"true"}})", R"({"updates":null})",
+                                R"({"updates":{"check":42}})", R"({"updates":)"}) {
+        write(invalid);
+        CHECK(store.ReadUpdateChoice() == Choice::Unknown && read() == invalid);
+    }
     write(valid);
     CHECK(store.Load() && store.SwitchingEnabled());
     store.Get().genie.switchAnimations = false;
@@ -322,6 +335,7 @@ void TestSettingsFiles() {
     CHECK(store.Load());
     HANDLE lock = CreateFileW(file, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lock != INVALID_HANDLE_VALUE);
+    CHECK(store.ReadUpdateChoice() == Choice::Unknown);
     CHECK(!store.Save() && !store.Load() && !store.Save());
     CloseHandle(lock);
     CHECK(read() == valid && store.Load());

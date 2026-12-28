@@ -117,6 +117,9 @@ public:
     bool Create(uint32_t hostInstance, SECURITY_ATTRIBUTES* sa);
     // File only (no shared section): for one-off command-line edits.
     void InitPath();
+    // Installer exit codes. A read-only probe never creates a welcome file or migrates a profile.
+    enum class UpdateChoice { Automatic = 10, Manual = 11, Disabled = 12, Unknown = 13 };
+    UpdateChoice ReadUpdateChoice() const;
     void SetIpcWindow(HWND hwnd);
     // Only a missing file on first use creates defaults. Failed reads leave the
     // last good model intact and block writes until a successful reload.

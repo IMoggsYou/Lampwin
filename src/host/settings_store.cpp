@@ -385,6 +385,23 @@ void SettingsStore::InitPath() {
     path_ = RoamingDataDir() + L"\\settings.json";
 }
 
+SettingsStore::UpdateChoice SettingsStore::ReadUpdateChoice() const {
+    if (path_.empty()) return UpdateChoice::Unknown;
+    json::Value root;
+    const auto status = ReadDocument(path_, &root);
+    if (status == ReadStatus::Missing) return UpdateChoice::Automatic;
+    if (status != ReadStatus::Ok) return UpdateChoice::Unknown;
+    const auto* updates = root.Get(L"updates");
+    if (!updates) return UpdateChoice::Automatic;
+    if (updates->type != json::Value::Object) return UpdateChoice::Unknown;
+    for (auto key : {L"check", L"autoInstall"}) {
+        const auto* value = updates->Get(key);
+        if (value && value->type != json::Value::Bool) return UpdateChoice::Unknown;
+    }
+    if (!updates->GetBool(L"check", true)) return UpdateChoice::Disabled;
+    return updates->GetBool(L"autoInstall", true) ? UpdateChoice::Automatic : UpdateChoice::Manual;
+}
+
 bool SettingsStore::Create(uint32_t hostInstance, SECURITY_ATTRIBUTES* sa) {
     instance_ = hostInstance;
     InitPath();

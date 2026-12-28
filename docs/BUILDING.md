@@ -42,6 +42,22 @@ writes `SHA256SUMS.txt`, exactly like CI.
 `gen/version.h`, the version resources), the settings app's csproj and the installer all
 read it.
 
+## Desktop runtime
+
+The installer probes the four published settings files using `--check-runtime`
+before offering a repair. This exits before opening a window, creating a
+singleton or reading the profile. A missing runtime leaves the native host
+available. For an offline install, use a previously verified x64 .NET 10
+Desktop Runtime from [Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0)
+and then reopen Settings.
+
+For a runtime update, change the x64 URL and SHA-256 together in
+`installer/MacWin.iss`. Use the stable installer in the
+[Microsoft package manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/DotNet/DesktopRuntime/10).
+Run **Build** manually on the review branch to check the downloaded bytes
+and Microsoft signature without launching the package. Every hosted build also
+checks the WPF probe with a working and a deliberately unavailable framework.
+
 ## Installer recovery
 
 When replacing a previous installation, Setup checks that the running host and
