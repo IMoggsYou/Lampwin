@@ -9,6 +9,12 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-28
+
+Lampwin 2.2 improves custom corners and keeps app switching free of highlights.
+The settings sidebar has new icons, keyboard navigation reaches more controls,
+and interrupted updates and damaged profiles have better recovery options.
+
 ### Added
 
 - Windows with a compatible custom frame, including the frame style used by
@@ -512,7 +518,8 @@ The first public release.
 - Updates are downloaded only from github.com over HTTPS and run only when their SHA-256
   matches the release's `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/IMoggsYou/Lampwin/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/IMoggsYou/Lampwin/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/IMoggsYou/Lampwin/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/IMoggsYou/Lampwin/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/IMoggsYou/Lampwin/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/IMoggsYou/Lampwin/compare/v1.6.1...v2.0.0
