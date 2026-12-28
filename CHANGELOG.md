@@ -35,6 +35,12 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ### Fixed
 
+- Removing current settings and logs during uninstall keeps the saved Windows
+  preferences, shortcut backups and imported icons. Lampwin skips profile
+  cleanup when the administrator and the signed-in user differ.
+- Setup checks that the installed copy can close before replacing its files.
+  If setup exits normally after an interrupted file copy, it attempts to restore
+  the previous files and keeps the backup if that fails.
 - Turning automatic installs off during a download prevents a background install.
   Interrupted updates and failed checks no longer make an old release look current.
 - The preview window no longer overlaps its hint. Turning off music on the

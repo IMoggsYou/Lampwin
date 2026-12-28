@@ -11,7 +11,9 @@
   #define AppVersion Trim(FileRead(VersionFile))
   #expr FileClose(VersionFile)
 #endif
-#define Bin "..\build\x64\bin"
+#ifndef Bin
+  #define Bin "..\build\x64\bin"
+#endif
 #define RepoUrl "https://github.com/IMoggsYou/Lampwin"
 
 [Setup]
@@ -109,7 +111,7 @@ Filename: "{app}\MacWin.exe"; Description: "{cm:LaunchMacWin}"; Flags: postinsta
 Filename: "{app}\MacWin.Settings.exe"; Description: "{cm:OpenSettings}"; Flags: postinstall nowait runasoriginaluser unchecked skipifsilent
 
 [UninstallRun]
-Filename: "{app}\MacWin.exe"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitMacWin"
+Filename: "{app}\MacWin.exe"; Parameters: "--prepare-install ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "QuitMacWin"
 Filename: "{app}\MacWin.exe"; Parameters: "--remove-task"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
 
 [InstallDelete]
@@ -117,12 +119,8 @@ Filename: "{app}\MacWin.exe"; Parameters: "--remove-task"; Flags: runhidden wait
 ; install folder, the settings and the scheduled task keep the name MacWin.
 Type: files; Name: "{autoprograms}\MacWin.lnk"
 
-[UninstallDelete]
-Type: files; Name: "{app}\*.old"
-
 [Code]
 const
-  MOVEFILE_DELAY_UNTIL_REBOOT = 4;
   DesktopRuntimeUrl = 'https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe';
   DesktopRuntimePage = 'https://dotnet.microsoft.com/download/dotnet/10.0';
   DesktopRuntimeFile = 'windowsdesktop-runtime-win-x64.exe';
@@ -131,9 +129,9 @@ var
   DownloadPage: TDownloadWizardPage;
   UpdatesPage: TInputOptionWizardPage;
   RuntimeReady: Boolean;
+  SameAccount: Boolean;
 
-function MoveFileExDelete(lpExistingFileName: String; lpNewFileName: Cardinal; dwFlags: Cardinal): Boolean;
-  external 'MoveFileExW@kernel32.dll stdcall';
+#include "Maintenance.iss"
 
 // .NET 10 Desktop Runtime (x64) installed? The settings window needs it; the
 // animations themselves (C++) do not.
@@ -241,36 +239,19 @@ begin
   end;
 end;
 
-// Stops a running MacWin (any copy, also one started from elsewhere) and closes the
-// settings window, so their files can be replaced.
-procedure StopMacWin;
+// An installer must wait for a clean shutdown of the specific installation.
+// A timeout, a refused save or a different running copy stops the update.
+function PrepareHost(const Exe: String): Boolean;
 var
   ResultCode: Integer;
 begin
-  ExtractTemporaryFile('MacWin.exe');
-  Exec(ExpandConstant('{tmp}\MacWin.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM MacWin.Settings.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // The helper leaves with MacWin; this only covers one orphaned by an older version.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM MacWinHelper32.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-end;
-
-// Programs keep MacWinHook64.dll mapped until they exit. A mapped file can't be
-// overwritten or deleted, but it can be renamed: move it aside and delete it at reboot.
-procedure SetAsideInUse(const FileName: String);
-var
-  Aside: String;
-begin
-  if FileExists(FileName) and not DeleteFile(FileName) then
-  begin
-    Aside := FileName + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
-    if RenameFile(FileName, Aside) then
-      MoveFileExDelete(Aside, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
-  end;
+  Result := Exec(Exe, '--prepare-install "' + ExpandConstant('{app}') + '"', '',
+                 SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+  if not Result then Log('Host preflight failed, status ' + IntToStr(ResultCode));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  // Silent installs (MacWin's own updates) skip the wizard pages: download here.
   if WizardSilent and not RuntimeReady then
   try
     DownloadTemporaryFile(DesktopRuntimeUrl, DesktopRuntimeFile, '', nil);
@@ -279,32 +260,53 @@ begin
   end;
   if not RuntimeReady and FileExists(ExpandConstant('{tmp}\' + DesktopRuntimeFile)) then
     InstallDesktopRuntime(ExpandConstant('{tmp}\' + DesktopRuntimeFile));
-  StopMacWin;
-  SetAsideInUse(ExpandConstant('{app}\MacWinHook64.dll'));
-  SetAsideInUse(ExpandConstant('{app}\MacWinHook32.dll'));
-  Result := '';
+  Result := CustomMessage('CloseFailed');
+  ExtractTemporaryFile('MacWin.exe');
+  if not PrepareHost(ExpandConstant('{tmp}\MacWin.exe')) then Exit;
+  Result := CustomMessage('BackupFailed');
+  try
+    if StagePrevious(ExpandConstant('{app}')) then Result := '';
+  except
+    Log('Could not stage installed files - ' + GetExceptionMessage);
+  end;
+  if Result <> '' then UndoReplacement;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // Inno has completed file installation. Do not remove any saved file earlier.
+  if CurStep = ssPostInstall then DiscardRecovery;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if RecoveryArmed then UndoReplacement;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
+  Exe, Command, Key: String;
   ResultCode: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM MacWin.Settings.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    SetAsideInUse(ExpandConstant('{app}\MacWinHook64.dll'));
-    SetAsideInUse(ExpandConstant('{app}\MacWinHook32.dll'));
-    // A development build may have used the per-user Run key for autostart.
-    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'MacWin');
-  end;
-  if CurUninstallStep = usPostUninstall then
-  begin
-    // Settings and logs stay unless the user says otherwise (a reinstall keeps them).
-    if not UninstallSilent and
-       (MsgBox(CustomMessage('RemoveSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+    Exe := ExpandConstant('{app}\MacWin.exe');
+    if not FileExists(Exe) then Exit;
+    if not PrepareHost(Exe) then
     begin
-      DelTree(ExpandConstant('{userappdata}\MacWin'), True, True, True);
-      DelTree(ExpandConstant('{localappdata}\MacWin'), True, True, True);
+      SuppressibleMsgBox(CustomMessage('CloseFailed'), mbError, MB_OK, IDOK);
+      Abort;
     end;
+    SameAccount := Exec(Exe, '--same-profile', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+                   and (ResultCode = 0);
+    if not SameAccount then Exit;
+    Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
+    if RegQueryStringValue(HKCU, Key, 'MacWin', Command) then
+      if (CompareText(Trim(Command), Exe) = 0) or (CompareText(Trim(Command), '"' + Exe + '"') = 0) then
+        RegDeleteValue(HKCU, Key, 'MacWin');
   end;
+  if (CurUninstallStep = usPostUninstall) and SameAccount and not UninstallSilent then
+    if MsgBox(CustomMessage('RemoveSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      if not RemovePreferences(ExpandConstant('{userappdata}\MacWin'), ExpandConstant('{localappdata}\MacWin')) then
+        MsgBox(CustomMessage('CleanupFailed'), mbInformation, MB_OK);
 end;

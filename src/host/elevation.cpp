@@ -138,7 +138,7 @@ std::wstring CurrentUserSid() {
 // The user signed in to this session. Usually the same as CurrentUserSid(); not when
 // an administrator's password elevated the installer for a standard user ("over the
 // shoulder"): the task then must be the signed-in user's, not the administrator's.
-std::wstring SessionUserSid() {
+std::wstring SessionUserSid(bool fallbackToCurrent) {
     std::wstring sid;
     DWORD session = 0;
     LPWSTR user = nullptr, domain = nullptr;
@@ -162,7 +162,7 @@ std::wstring SessionUserSid() {
     }
     if (user) WTSFreeMemory(user);
     if (domain) WTSFreeMemory(domain);
-    return sid.empty() ? CurrentUserSid() : sid;
+    return sid.empty() && fallbackToCurrent ? CurrentUserSid() : sid;
 }
 
 SecurityAttributes::SecurityAttributes(const std::wstring& sddl) {

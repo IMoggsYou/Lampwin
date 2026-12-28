@@ -23,6 +23,7 @@
 #include "host/i18n.h"
 #include "host/render/genie_effect.h"
 #include "host/json.h"
+#include "host/maintenance.h"
 #include "host/settings_store.h"
 #include "host/window_worker.h"
 #include "host/updater.h"
@@ -515,6 +516,19 @@ void TestActivation() {
     CHECK(!store.SwitchingEnabled() && !store.ReduceMotion());
 }
 
+void TestMaintenance() {
+    using namespace maintenance;
+    CHECK(!SameProfile(L"", L"") && !SameProfile(L"admin", L""));
+    CHECK(!SameProfile(L"admin", L"desktop") && SameProfile(L"desktop", L"desktop"));
+    const wchar_t* root = L"C:\\Program Files\\MacWin";
+    CHECK(MatchesImage(root, L"C:\\Program Files\\MacWin\\MACWIN.EXE", L"MacWin.exe"));
+    CHECK(MatchesImage(L"C:\\MacWin\\", L"C:\\MacWin\\MacWin.Settings.exe", L"macwin.settings.exe"));
+    CHECK(!MatchesImage(root, L"C:\\Program Files\\MacWinDev\\MacWin.exe", L"MacWin.exe"));
+    CHECK(!MatchesImage(root, L"C:\\Development\\MacWin.exe", L"MacWin.exe"));
+    CHECK(!MatchesImage(root, L"C:\\Program Files\\MacWin\\Other.exe", L"MacWin.exe"));
+    CHECK(!MatchesImage(L"", L"MacWin.exe", L"MacWin.exe"));
+}
+
 void TestWindowWorker() {
     // Hidden test windows only. Every failed Create must allow another Apply,
     // including Stop before Ready and reactivation during cleanup.
@@ -876,6 +890,7 @@ int wmain(int argc, wchar_t** argv) {
     TestPendingLookup();
     TestNotes();
     TestActivation();
+    TestMaintenance();
     TestWindowWorker();
     TestWidgetGrid();
     TestWidgetNames();

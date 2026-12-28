@@ -24,6 +24,7 @@
 #include "host/ipc_server.h"
 #include "host/island/island_host.h"
 #include "host/log.h"
+#include "host/maintenance.h"
 #include "host/render/device.h"
 #include "host/settings_store.h"
 #include "host/taskbar_locator.h"
@@ -949,13 +950,62 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
+// Setup must not close a development copy or a window in a different installation.
+bool InstalledImage(HANDLE process, const std::wstring& directory, const wchar_t* name) {
+    wchar_t image[MAX_PATH];
+    DWORD length = ARRAYSIZE(image);
+    return QueryFullProcessImageNameW(process, 0, image, &length) &&
+           maintenance::MatchesImage(directory, std::wstring(image, length), name);
+}
+
+// The settings window flushes its editor on WM_CLOSE. If that is cancelled,
+// a modal dialog is open, or termination cannot be confirmed, leave the files alone.
+bool CloseInstalledSettings(const std::wstring& directory) {
+    HANDLE single = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\MacWin_SettingsApp_v1");
+    if (!single) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    struct Search {
+        const std::wstring& directory;
+        HANDLE process = nullptr;
+    } search{directory};
+    EnumWindows([](HWND window, LPARAM data) -> BOOL {
+        if (!IsWindowVisible(window) || !IsWindowEnabled(window) || GetWindow(window, GW_OWNER) ||
+            (GetWindowLongW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))) return TRUE;
+        auto& state = *reinterpret_cast<Search*>(data);
+        DWORD pid = 0;
+        if (!GetWindowThreadProcessId(window, &pid) || !pid) return TRUE;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+        if (!process) return TRUE;
+        DWORD current = 0;
+        if (InstalledImage(process, state.directory, MACWIN_SETTINGS_EXE) &&
+            GetWindowThreadProcessId(window, &current) && current == pid && PostMessageW(window, WM_CLOSE, 0, 0)) {
+            state.process = process;
+            return FALSE;
+        }
+        CloseHandle(process);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&search));
+    CloseHandle(single);
+    if (!search.process) return false;
+    bool closed = WaitForSingleObject(search.process, 15000) == WAIT_OBJECT_0;
+    CloseHandle(search.process);
+    return closed;
+}
+
 // --quit: asks a running instance (possibly elevated) to shut down and waits for it.
-int QuitRunning() {
+int QuitRunning(const std::wstring& directory = {}) {
     HWND running = FindWindowW(MACWIN_HOST_WNDCLASS, nullptr);
-    if (!running) return 0;
+    if (!running) return directory.empty() || CloseInstalledSettings(directory) ? 0 : 1;
     DWORD pid = 0;
-    GetWindowThreadProcessId(running, &pid);
-    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);   // may be refused for an elevated host
+    if (!GetWindowThreadProcessId(running, &pid) || !pid) return 1;
+    HANDLE h = OpenProcess(SYNCHRONIZE | (directory.empty() ? 0 : PROCESS_QUERY_LIMITED_INFORMATION), FALSE, pid);
+    if (!directory.empty()) {
+        DWORD current = 0;
+        if (!h || !InstalledImage(h, directory, L"MacWin.exe") || !CloseInstalledSettings(directory) ||
+            !GetWindowThreadProcessId(running, &current) || current != pid) {
+            if (h) CloseHandle(h);
+            return 1;
+        }
+    }
     // The host owns the single-instance mutex until shutdown finishes. An
     // unelevated caller may be allowed to wait on it but not on the process.
     bool mutex = !h;
@@ -1035,6 +1085,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         return std::wstring();
     };
 
+    if (has(L"--prepare-install")) {
+        auto directory = value(L"--prepare-install");
+        return directory.empty() ? 1 : QuitRunning(directory);
+    }
+    if (has(L"--same-profile"))
+        return maintenance::SameProfile(CurrentUserSid(), SessionUserSid(false)) ? 0 : 1;
     if (has(L"--quit")) return QuitRunning();
     if (has(L"--overview")) return ShowOverview();
     if (has(L"--widget-snapshot")) {

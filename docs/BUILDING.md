@@ -42,6 +42,29 @@ writes `SHA256SUMS.txt`, exactly like CI.
 `gen/version.h`, the version resources), the settings app's csproj and the installer all
 read it.
 
+## Installer recovery
+
+When replacing a previous installation, Setup checks that the running host and
+settings window belong to the installation directory. A failed shutdown stops
+the update. The previous package is staged under a timestamped
+`Lampwin-recovery-*` directory in the application folder. Setup verifies the
+copies before moving the mapped hook DLLs aside. A cancelled file installation
+restores the previous files when Setup runs its shutdown callback.
+
+If a restore fails, preserve that directory and the Setup log. Compare its
+`SHA256SUMS.txt` with the saved files for diagnosis. The local manifest checks
+consistency only. Obtain a trusted installer for the previous release before
+reinstalling. Do not execute files from a recovery folder. A power cut or forced
+termination can prevent the callback. Task Scheduler state, new files absent
+from the previous version and a full machine rollback are outside this mechanism.
+
+The Build workflow runs `tools/ci/check-install-recovery.ps1` on a disposable
+Windows runner. It extracts the actual file list with a separate non-elevated
+fixture, tests the shared Inno routines, compares file hashes after partial
+replacement and checks two synthetic profiles. It never starts the installed
+host, changes a Windows policy or registers a scheduled task. A full install,
+upgrade and uninstall across privilege levels still require an isolated VM.
+
 ## Debugging tips
 
 ### Animation diagnostics

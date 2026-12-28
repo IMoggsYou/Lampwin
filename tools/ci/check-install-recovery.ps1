@@ -13,7 +13,17 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $work = Join-Path $env:RUNNER_TEMP ("Lampwin recovery " + [guid]::NewGuid().ToString('N'))
 $live = Join-Path $work 'installed'
 $backup = Join-Path $work 'previous'
+$profiles = Join-Path $work 'profiles'
 $null = New-Item -ItemType Directory -Path $work
+$keep = @('Local\privacy\backup.json', 'Local\icons\shortcuts.json', 'Local\icons\library\imported.ico',
+          'Roaming\settings.json.bak', 'Roaming\settings.json.previous.damaged', 'Local\unknown.bin',
+          'User2\settings.json', 'User2\privacy\backup.json')
+$remove = @('Roaming\settings.json','Local\host.log','Local\host.old.log','Local\settings.log')
+foreach ($name in $keep + $remove) {
+    $file = Join-Path $profiles $name
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+    [IO.File]::WriteAllText($file, "fixture-$name")
+}
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 $compiler = if ($iscc) { $iscc.Source } else { 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
 $source = Get-Content -Raw -LiteralPath (Join-Path $root 'installer/MacWin.iss')
@@ -35,6 +45,41 @@ OutputDir=$work
 OutputBaseFilename=payload
 [Files]
 $files
+[Code]
+#include "$root\installer\Maintenance.iss"
+
+procedure Require(Ok: Boolean; Detail: String);
+begin
+  if not Ok then RaiseException(Detail);
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var
+  I: Integer;
+  Original, FileName, Expected: String;
+  Old: TArrayOfString;
+begin
+  if Step <> ssPostInstall then Exit;
+  Require(RemovePreferences('$profiles\Roaming', '$profiles\Local'), 'Profile cleanup failed');
+  Require(RemovePreferences('$profiles\Roaming', '$profiles\Local'), 'Cleanup was not idempotent');
+  Original := ExpandConstant('{app}');
+  Require(StagePrevious(Original), 'Could not stage installed program');
+  Require(RecoveryArmed, 'No previous files collected');
+  SetArrayLength(Old, GetArrayLength(OldNames));
+  for I := 0 to GetArrayLength(OldNames) - 1 do
+    Old[I] := OldNames[I];
+  for I := 0 to GetArrayLength(Old) - 1 do
+  begin
+    if I > 0 then Require(StagePrevious(Original), 'Failed to repeat staging');
+    FileName := Original + '\' + Old[I];
+    Expected := OldHashes[I];
+    Require(SaveStringToFile(FileName, 'interrupted', False), 'Could not truncate ' + Old[I]);
+    UndoReplacement;
+    Require(not RecoveryFailed and not RecoveryArmed, 'Rollback failed at ' + Old[I]);
+    Require(SameDigest(FileName, Expected), 'Incorrect restored bytes for ' + Old[I]);
+  end;
+  Require(SaveStringToFile('$work\tested.txt', IntToStr(GetArrayLength(Old)), False), 'No receipt');
+end;
 "@
 $script = Join-Path $work 'payload.iss'
 Set-Content -LiteralPath $script -Value $fixture -Encoding utf8BOM
@@ -43,6 +88,12 @@ if ($LASTEXITCODE) { throw 'Cannot compile the recovery fixture.' }
 $flags = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-')
 $process = Start-Process -FilePath (Join-Path $work 'payload.exe') -WindowStyle Hidden -Wait -PassThru -ArgumentList $flags
 if ($process.ExitCode) { throw "Payload extraction failed ($($process.ExitCode))." }
+foreach ($name in $keep) {
+    if ([IO.File]::ReadAllText((Join-Path $profiles $name)) -cne "fixture-$name") { throw "Changed $name" }
+}
+foreach ($name in $remove) {
+    if (Test-Path -LiteralPath (Join-Path $profiles $name)) { throw "Unexpected leftover $name" }
+}
 
 function Get-PayloadManifest([string]$Directory) {
     $result = [ordered]@{}
@@ -54,6 +105,9 @@ function Get-PayloadManifest([string]$Directory) {
 }
 
 $original = Get-PayloadManifest $live
+$tested = [int](Get-Content -Raw -LiteralPath (Join-Path $work 'tested.txt'))
+if ($tested -ne $original.Count) { throw "Only $tested of $($original.Count) files covered by Inno recovery." }
+Write-Output "Inno restored $tested interrupted files and preserved $($keep.Count) protected profile files."
 foreach ($file in 'MacWin.exe','MacWin.Settings.exe','MacWin.Settings.dll','MacWin.Settings.deps.json',
                  'MacWin.Settings.runtimeconfig.json','MacWinHook64.dll','MacWinHook32.dll',
                  'MacWinHelper32.exe','MacWinTestWindow.exe','LICENSE.txt','NOTICE.txt') {
