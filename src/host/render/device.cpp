@@ -11,23 +11,9 @@
 #include "common/shadow_look.h"
 #include "genie_hlsl.h"
 #include "host/log.h"
+#include "host/render/shader_constants.h"
 
 namespace {
-
-struct alignas(16) GenieConstants {
-    float win[4];
-    float icon[4];
-    float canvas[4];
-    float params[4];
-    float tex[4];
-    float shadow[4];
-    float shadow2[4];
-    float pieces[4];   // shatter / fragments: impact u, v
-};
-
-struct alignas(16) PrepConstants {
-    int prep[4];
-};
 
 LRESULT CALLBACK GhostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {

@@ -92,6 +92,12 @@ upgrade and uninstall across privilege levels still require an isolated VM.
 
 ### Animation diagnostics
 
+With the SDK shader compiler installed, `ctest --test-dir build/x64 -R shader.readback`
+compiles the required entry points and renders synthetic BGRA textures offscreen
+using D3D11 WARP. The test compares crop offsets, alpha repair, all six styles at
+rest and switch edge colours at 100–200% scale. These are mathematical scale
+factors, not a change to the Windows display setting. It does not sample the desktop.
+
 The hosted Windows test links the production WinEvents listener and renderer
 into an isolated test process. Two test windows exchange the foreground 100 times
 at 72 ms intervals. It checks ordered identities, successful presentation calls,

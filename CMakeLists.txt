@@ -236,6 +236,15 @@ if(MACWIN_BITS EQUAL 64)
                COMMAND ${MACWIN_FXC} /nologo /T ${target} /E ${entry} /O3
                        /Fo ${CMAKE_BINARY_DIR}/shaders/${entry}.cso ${CMAKE_SOURCE_DIR}/src/host/render/genie.hlsl)
     endforeach()
+    add_executable(MacWinShaderTests tests/shader_readback.cpp)
+    target_include_directories(MacWinShaderTests PRIVATE src)
+    target_link_libraries(MacWinShaderTests PRIVATE d3d11)
+    set_target_properties(MacWinShaderTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME shader.readback COMMAND MacWinShaderTests)
+    set_tests_properties(shader.FullscreenVS shader.PrepPS shader.SwitchPS shader.GenieVS shader.ClassicVS
+                         shader.ScaleVS shader.GeniePS shader.ShatterVS shader.ShatterPS PROPERTIES FIXTURES_SETUP readback)
+    set_tests_properties(shader.readback PROPERTIES FIXTURES_REQUIRED readback TIMEOUT 60
+                         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/shaders)
   elseif(DEFINED ENV{GITHUB_ACTIONS})
     message(FATAL_ERROR "fxc.exe (Windows SDK) not found: CI must compile the shaders")
   else()
