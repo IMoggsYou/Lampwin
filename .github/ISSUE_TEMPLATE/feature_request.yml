@@ -25,7 +25,7 @@ body:
     id: solution
     attributes:
       label: The solution you would like
-      description: How should Lampwin behave? If you know how macOS does it, say so.
+      description: What action should trigger it? What should you see and how would you turn it off?
     validations:
       required: true
   - type: textarea

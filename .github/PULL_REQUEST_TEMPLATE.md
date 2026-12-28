@@ -12,6 +12,12 @@
 - [ ] Checked co-authors and sign-offs for the final squash (see CONTRIBUTING.md)
 - [ ] Contains Codex changes (check only when applicable)
 
+## Evidence and recovery
+
+<!-- List the checks that ran and any skipped scenarios. For UI changes include
+     redacted before/after details. For persistent changes explain how to restore
+     the original state and test the previous profile. -->
+
 ## Notes for the reviewer
 
 <!-- Anything that needs a closer look, screenshots or recordings of the change, translations you are unsure about. -->

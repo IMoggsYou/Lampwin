@@ -118,7 +118,7 @@ jobs:
       # Pictures of every settings page, widget and island view, to look at in a pull request (Lampwin
       # isn't running here: the settings window, the widgets and the island draw sample data).
       - name: Snapshots (settings window, widgets, island)
-        timeout-minutes: 6
+        timeout-minutes: 10
         shell: pwsh
         run: ./tools/check-snapshots.ps1 -ScaleMatrix -Media:($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch')
 

@@ -1,6 +1,8 @@
 # Architecture
 
-MacWin is three programs and a DLL that cooperate through a few named Windows objects.
+Lampwin has a 64-bit tray host, a WPF settings app, a 32-bit helper and two
+builds of the hook DLL. The processes share named Windows objects. The
+[compatibility notes](COMPATIBILITY.md) describe which windows keep native frames.
 
 ```mermaid
 flowchart LR

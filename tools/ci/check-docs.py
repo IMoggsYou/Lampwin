@@ -4,6 +4,8 @@
 """Offline checks for the project's Markdown links, translations and release history."""
 from datetime import date
 from pathlib import Path
+import hashlib
+import json
 import posixpath
 import re
 from urllib.parse import unquote, urlsplit
@@ -45,6 +47,27 @@ def links(path):
     return images
 
 
+def gallery(images):
+    media = ROOT / "docs/media"
+    record = json.loads((media / "gallery.json").read_text(encoding="utf-8"))
+    # Patch releases may reuse a reviewed gallery from the same feature line.
+    version = number((ROOT / "VERSION").read_text(encoding="ascii").strip())
+    captured = number(record["version"])
+    check(captured <= version and captured[:2] == version[:2], "Review screenshots for the new version")
+    check(hashlib.sha256((ROOT / "assets/MacWin.ico").read_bytes()).hexdigest() == record["icon"],
+          "Regenerate the gallery for the new application icon")
+    expected = {Path(path).name for path in images} | {"icon.png", "social-preview.png"}
+    check(set(record["outputs"]) == expected, "Gallery manifest and README media differ")
+    for name in sorted(expected):
+        digest = hashlib.sha256((media / name).read_bytes()).hexdigest()
+        check(digest == record["outputs"][name], f"Regenerate or review docs/media/{name}")
+    frames = {f"modern/frame{i:04d}.png" for i in range(207)}
+    check(frames == {p for p in record["inputs"] if p.startswith("modern/")}, "Incomplete preview input list")
+    check(all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in record["inputs"].values()),
+          "Invalid snapshot hash")
+    return len(expected)
+
+
 def history():
     version = number((ROOT / "VERSION").read_text(encoding="ascii").strip())
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
@@ -73,4 +96,5 @@ if __name__ == "__main__":
     images = {path.name: links(path) for path in pages}
     check(images["README.md"] and images["README.md"] == images["README.pl.md"],
           "English and Polish screenshots differ")
-    print(f"Checked local links in {len(pages)} documents, bilingual media and {history()} release entries.")
+    assets = gallery(images["README.md"])
+    print(f"Checked local links in {len(pages)} documents, {assets} media files and {history()} release entries.")

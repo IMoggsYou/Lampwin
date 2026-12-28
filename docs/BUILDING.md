@@ -1,4 +1,4 @@
-# Building MacWin
+# Building Lampwin
 
 ## Tools (Windows 11 x64)
 
@@ -27,6 +27,34 @@ Everything lands in `build\x64\bin` (the x86 preset builds `MacWinHook32.dll`,
 `MacWinHelper32.exe` and `MacWinTestWindow32.exe` into the same folder). The installer is
 `build\installer\MacWinSetup-<version>.exe`. `tools\build-release.ps1` runs all of it and
 writes `SHA256SUMS.txt`, exactly like CI.
+
+## README gallery
+
+Use the **snapshots** artifact from a manually dispatched Build on the revision
+being illustrated. The normal pull request job produces a smaller set. Keep
+the page indexes, frame numbers and manifest together. Download into an empty
+directory on Windows. The generator needs Python 3.10+, Pillow, Segoe UI and
+FFmpeg on PATH.
+
+```powershell
+gh run download <run-id> --repo IMoggsYou/Lampwin --name snapshots --dir build/gallery-source
+./tools/check-snapshots.ps1 -Output build/gallery-source -VerifyOnly -ScaleMatrix -Media
+python tools/media/compose.py build/gallery-source
+python tools/ci/check-docs.py
+```
+
+To collect the same inputs on a clean Windows test desktop after building,
+run `./tools/check-snapshots.ps1 -ScaleMatrix -Media -Output build/gallery-source`
+instead of downloading them. Never use a personal profile for published images.
+The shell wrapper `tools/media/make-gif.ps1 -Snapshots build/gallery-source`
+also regenerates the entire set so the GIF stays in sync.
+
+The generator verifies its inputs, uses named pages, and records the icon,
+version and image hashes in [gallery.json](media/gallery.json). Review the
+light and dark pages, the RTL layout, complete rows of widgets, the Island
+examples and both directions of the preview loop before committing. The
+1280 × 640 social card is separate from the README header. GitHub stores its
+active copy under repository settings.
 
 ## Presets
 

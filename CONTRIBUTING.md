@@ -13,6 +13,15 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 For larger changes, please open an issue or discussion before you start, so we can agree
 on the direction and you do not spend time on something that cannot be merged.
 
+## Reproducing a problem
+
+For a window issue, describe the focus, visibility and minimize state before
+and after each action. Include the app version and display scale. Follow the
+[window checklist](docs/COMPATIBILITY.md#repeatable-checks). Share only
+redacted examples. For visible changes, compare the affected page in light
+and dark modes and record which scenarios have yet to be tested. The
+[gallery guide](docs/BUILDING.md#readme-gallery) explains the snapshot workflow.
+
 ## Building
 
 Lampwin is built on Windows 11 x64. You need:

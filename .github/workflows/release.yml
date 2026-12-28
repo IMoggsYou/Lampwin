@@ -65,6 +65,7 @@ jobs:
       contents: write        # create the release
       id-token: write        # sign the attestation
       attestations: write
+      artifact-metadata: write  # record the attested installer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,19 +127,26 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="${{ steps.version.outputs.version }}" '
-            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            $1 == "##" && $2 == "[" v "]" { on = 1; next }
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
+          if ! grep -q '^- ' notes.md; then
             echo "::error::CHANGELOG.md has no section for ${{ steps.version.outputs.version }}"
             exit 1
           fi
           {
             echo
             echo "---"
-            echo "**Download:** \`MacWinSetup-${{ steps.version.outputs.version }}.exe\` below (Windows 11, x64)."
-            echo "Installed copies of Lampwin update themselves. SHA-256 checksums: \`SHA256SUMS.txt\`."
+            echo "### Install on Windows 11 x64"
+            echo
+            echo "Download \`MacWinSetup-${{ steps.version.outputs.version }}.exe\` under **Assets**."
+            echo "Existing installations follow your update preferences. Verify the installer against \`SHA256SUMS.txt\`."
+            if [ "${{ needs.sign.result }}" = "skipped" ]; then
+              echo "This installer has no Windows Authenticode signature."
+            fi
+            echo
+            echo "[Screenshots](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#screenshots) · [Compatibility](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/COMPATIBILITY.md) · [Polski](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.pl.md)"
           } >> notes.md
 
       - name: Publish
