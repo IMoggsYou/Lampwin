@@ -101,8 +101,12 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          test -f "MacWinSetup-${{ steps.version.outputs.version }}.exe"
-          sha256sum MacWinSetup-*.exe > SHA256SUMS.txt
+          installer="MacWinSetup-${{ steps.version.outputs.version }}.exe"
+          files=(MacWinSetup-*.exe)
+          test "${#files[@]}" -eq 1
+          test -f "$installer"
+          sha256sum "$installer" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
@@ -139,5 +143,5 @@ jobs:
           else
             target=(--verify-tag)
           fi
-          gh release create "$tag" dist/MacWinSetup-*.exe dist/SHA256SUMS.txt \
+          gh release create "$tag" "dist/MacWinSetup-${{ steps.version.outputs.version }}.exe" dist/SHA256SUMS.txt \
             --title "Lampwin ${{ steps.version.outputs.version }}" --notes-file notes.md "${target[@]}"

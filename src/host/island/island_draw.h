@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "host/island/island_sources.h"
+#include "host/island/island_notes.h"
 #include "host/widgets/canvas.h"
 #include "host/widgets/media.h"
 #include "host/widgets/widget_draw.h"
@@ -14,21 +15,6 @@
 namespace island {
 
 using widgets::Texts;
-
-enum class View {
-    None,
-    Music,
-    Call,
-    Mirroring,
-    Charging,
-    LowBattery,
-    Silent,
-    Sound,
-    AirplaneOn,
-    AirplaneOff,
-    MobileData,
-    Output,   // another sound output (headphones connected)
-};
 
 // What a click on a part of the island does.
 enum class Action {
@@ -57,6 +43,7 @@ struct Scene {
     bool expanded = false;
     View bubble = View::None;   // a second activity, as a small circle beside the island
     float time = 0;             // seconds, for the level bars
+    bool motion = true;
     const Texts* texts = nullptr;
     bool rtl = false;
     // Music

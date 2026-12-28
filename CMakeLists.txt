@@ -139,6 +139,9 @@ if(MACWIN_BITS EQUAL 64)
 
   # Settings app (C# / WPF, .NET 10), published next to MacWin.exe.
   find_program(MACWIN_DOTNET dotnet)
+  if(DEFINED ENV{GITHUB_ACTIONS} AND NOT MACWIN_DOTNET)
+    message(FATAL_ERROR ".NET SDK not found: CI must build and test the settings app")
+  endif()
   if(MACWIN_DOTNET)
     add_custom_target(MacWinSettings ALL
       COMMAND ${MACWIN_DOTNET} publish ${CMAKE_SOURCE_DIR}/settings-app/MacWin.Settings.csproj
@@ -189,16 +192,22 @@ endif()
 # --- Tests: ctest --test-dir build/x64 ---
 if(MACWIN_BITS EQUAL 64)
   enable_testing()
-  add_executable(MacWinTests tests/unit_tests.cpp src/host/json.cpp src/host/updater.cpp
+  add_executable(MacWinTests tests/unit_tests.cpp tests/settings_writer.cpp
+                 src/host/json.cpp src/host/updater.cpp src/host/settings_store.cpp
                  src/host/i18n.cpp src/host/log.cpp src/host/widgets/location.cpp src/host/widgets/media.cpp
                  src/host/widgets/weather.cpp
                  src/host/widgets/widget_config.cpp src/host/widgets/widget_layout.cpp
                  src/host/render/genie_effect.cpp src/host/desktop/sun.cpp)
   target_include_directories(MacWinTests PRIVATE src ${CMAKE_BINARY_DIR}/gen)
+  target_compile_definitions(MacWinTests PRIVATE MACWIN_SETTINGS_TEST)
   target_link_options(MacWinTests PRIVATE -municode)
   target_link_libraries(MacWinTests PRIVATE winhttp bcrypt shell32 ole32 runtimeobject shcore)
   set_target_properties(MacWinTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
   add_test(NAME unit COMMAND MacWinTests)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME switch-trace COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/switch_trace_test.py)
+  endif()
   add_test(NAME i18n COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/check_i18n.cmake)
 
   # The renderer compiles genie.hlsl only when MacWin starts (Renderer::CompileShaders):
@@ -209,7 +218,7 @@ if(MACWIN_BITS EQUAL 64)
   find_program(MACWIN_FXC fxc HINTS ${MACWIN_SDK_BINS})
   set(MACWIN_SHADERS
       vs_4_0:GenieVS vs_4_0:ClassicVS vs_4_0:ScaleVS vs_4_0:ShatterVS vs_4_0:FullscreenVS
-      ps_4_0:GeniePS ps_4_0:ShatterPS ps_4_0:ShadowPS ps_4_0:PrepPS)
+      ps_4_0:GeniePS ps_4_0:ShatterPS ps_4_0:ShadowPS ps_4_0:PrepPS ps_4_0:SwitchPS)
   if(MACWIN_FXC)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/shaders)
     foreach(shader IN LISTS MACWIN_SHADERS)
@@ -234,5 +243,8 @@ if(MACWIN_BITS EQUAL 64)
       COMMENT "Building the settings app tests"
       VERBATIM)
     add_test(NAME settings COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe ${CMAKE_SOURCE_DIR})
+    add_test(NAME settings-writers COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe
+             --writers $<TARGET_FILE:MacWinTests>)
+    set_tests_properties(settings-writers PROPERTIES TIMEOUT 180)
   endif()
 endif()

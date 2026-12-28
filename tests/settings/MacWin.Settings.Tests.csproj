@@ -9,6 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>MacWin.Settings.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);MACWIN_SETTINGS_TEST</DefineConstants>
     <!-- The icon conversion uses WPF's imaging -->
     <UseWPF>true</UseWPF>
   </PropertyGroup>
@@ -16,6 +17,8 @@
   <ItemGroup>
     <!-- WPF projects leave System.IO out of the implicit usings -->
     <Using Include="System.IO" />
+    <Compile Include="..\..\settings-app\Services\StartupEntry.cs" Link="App\StartupEntry.cs" />
+    <Compile Include="..\..\settings-app\Services\GenieMath.cs" Link="App\GenieMath.cs" />
     <Compile Include="..\..\settings-app\Services\PrivacyEngine.cs" Link="App\PrivacyEngine.cs" />
     <Compile Include="..\..\settings-app\Services\PrivacyCatalog.cs" Link="App\PrivacyCatalog.cs" />
     <Compile Include="..\..\settings-app\Services\TweaksCatalog.cs" Link="App\TweaksCatalog.cs" />
@@ -25,6 +28,7 @@
     <Compile Include="..\..\settings-app\Services\ShellLink.cs" Link="App\ShellLink.cs" />
     <Compile Include="..\..\settings-app\Services\Native.cs" Link="App\Native.cs" />
     <Compile Include="..\..\settings-app\Services\SettingsTransfer.cs" Link="App\SettingsTransfer.cs" />
+    <Compile Include="..\..\settings-app\Services\SettingsDocument.cs" Link="App\SettingsDocument.cs" />
   </ItemGroup>
 
 </Project>

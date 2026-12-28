@@ -4,12 +4,54 @@
 #include "host/settings_store.h"
 #include <stdio.h>
 #include <wctype.h>
+#include <algorithm>
 #include "common/names.h"
+#include "common/strutil.h"
 #include "host/json.h"
 #include "host/log.h"
 #include "host/widgets/widget_layout.h"
 
+bool ProgramListFits(const std::vector<std::wstring>& items) {
+    size_t left = MACWIN_LIST_CHARS - 1;   // final empty entry
+    for (const auto& item : items) {
+        if (item.empty() || item.size() >= left || item.find(L'\0') != std::wstring::npos ||
+            item.find_first_not_of(L" \t\r\n") == std::wstring::npos) return false;
+        left -= item.size() + 1;
+    }
+    return true;
+}
+
+SettingsChanges::SettingsChanges(const HostSettings& a, const HostSettings& b) {
+    language = a.language != b.language;
+    policy = a.devMode != b.devMode || a.devAllowlist != b.devAllowlist || a.noInject != b.noInject;
+    frames = policy || a.enabled != b.enabled || a.genie.excluded != b.genie.excluded ||
+             a.genie.cornerRadius != b.genie.cornerRadius || a.genie.cornerSmoothing != b.genie.cornerSmoothing ||
+             a.genie.windowBorders != b.genie.windowBorders || a.appIcons != b.appIcons ||
+             a.iconAssignments != b.iconAssignments;
+    publish = frames || a.genie != b.genie;
+    tray = language || a.enabled != b.enabled || a.devMode != b.devMode;
+    widgets = language || a.widgets != b.widgets || a.island.youtube != b.island.youtube;
+    island = language || a.island != b.island;
+    desktop = a.desktop != b.desktop;
+    appearance = a.appearance != b.appearance || a.widgets.place != b.widgets.place;
+}
+
 namespace {
+
+bool ValidLists(const HostSettings& s) {
+    return ProgramListFits(s.genie.excluded) && ProgramListFits(s.noInject) && ProgramListFits(s.devAllowlist);
+}
+
+bool ValidProgramList(const json::Value* list) {
+    if (!list) return true;
+    if (list->type != json::Value::Array) return false;
+    std::vector<std::wstring> values;
+    for (const auto& item : list->items) {
+        if (item.type != json::Value::String) return false;
+        values.push_back(item.str);
+    }
+    return ProgramListFits(values);
+}
 
 int Clamp(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -25,8 +67,7 @@ void WriteList(wchar_t* dst, const std::vector<std::wstring>& items) {
     size_t pos = 0;
     for (const std::wstring& raw : items) {
         std::wstring item = Lower(raw);
-        if (item.empty()) continue;
-        if (pos + item.size() + 1 > MACWIN_LIST_CHARS - 2) break;
+        // All three lists were validated before the shared generation was opened.
         memcpy(dst + pos, item.c_str(), item.size() * sizeof(wchar_t));
         pos += item.size();
         dst[pos++] = 0;
@@ -34,14 +75,23 @@ void WriteList(wchar_t* dst, const std::vector<std::wstring>& items) {
     while (pos < MACWIN_LIST_CHARS) dst[pos++] = 0;
 }
 
-bool ReadUtf8File(const std::wstring& path, std::wstring* out) {
+constexpr DWORD kMaxSettingsBytes = 1u << 20;
+enum class ReadStatus { Ok, Missing, Unreadable, TooLarge, Invalid };
+
+ReadStatus ReadDocument(const std::wstring& path, json::Value* root) {
     // Shared for deleting too: the settings app replaces the file while MacWin may be reading it,
     // and the replace must not fail because of this read.
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    if (h == INVALID_HANDLE_VALUE) {
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? ReadStatus::Missing : ReadStatus::Unreadable;
+    }
     LARGE_INTEGER size;
-    bool ok = GetFileSizeEx(h, &size) && size.QuadPart < (1 << 20);
+    bool ok = GetFileSizeEx(h, &size) != FALSE;
+    if (ok && size.QuadPart > kMaxSettingsBytes) {
+        CloseHandle(h);
+        return ReadStatus::TooLarge;
+    }
     std::string bytes;
     if (ok) {
         bytes.resize((size_t)size.QuadPart);
@@ -49,14 +99,36 @@ bool ReadUtf8File(const std::wstring& path, std::wstring* out) {
         ok = bytes.empty() || (ReadFile(h, &bytes[0], (DWORD)bytes.size(), &read, nullptr) && read == bytes.size());
     }
     CloseHandle(h);
-    if (!ok) return false;
+    if (!ok) return ReadStatus::Unreadable;
     size_t skip = (bytes.size() >= 3 && (unsigned char)bytes[0] == 0xEF && (unsigned char)bytes[1] == 0xBB &&
                    (unsigned char)bytes[2] == 0xBF) ? 3 : 0;
-    int n = MultiByteToWideChar(CP_UTF8, 0, bytes.data() + skip, (int)(bytes.size() - skip), nullptr, 0);
-    out->assign((size_t)n, L'\0');
-    if (n) MultiByteToWideChar(CP_UTF8, 0, bytes.data() + skip, (int)(bytes.size() - skip), &(*out)[0], n);
-    return true;
+    std::wstring text(bytes.size() - skip, L'\0');
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data() + skip, (int)text.size(),
+                                text.data(), (int)text.size());
+    if (!n) return ReadStatus::Invalid;
+    text.resize(n);
+    if (!json::Parse(text, root) || root->type != json::Value::Object) return ReadStatus::Invalid;
+    const auto* genie = root->Get(L"genie");
+    if (!ValidProgramList(root->Get(L"devAllowlist")) || !ValidProgramList(root->Get(L"noInject")) ||
+        (genie && (genie->type != json::Value::Object || !ValidProgramList(genie->Get(L"excludedPrograms")))))
+        return ReadStatus::Invalid;
+    return ReadStatus::Ok;
 }
+
+// Both writers use an exclusive, non-blocking file handle. A crash releases
+// the handle automatically. The zero-length lock file can safely stay in place.
+class SettingsWriteLock {
+public:
+    explicit SettingsWriteLock(const std::wstring& path)
+        : file_(CreateFileW((path + L".lock").c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
+    ~SettingsWriteLock() { if (Acquired()) CloseHandle(file_); }
+    SettingsWriteLock(const SettingsWriteLock&) = delete;
+    SettingsWriteLock& operator=(const SettingsWriteLock&) = delete;
+    bool Acquired() const { return file_ != INVALID_HANDLE_VALUE; }
+private:
+    HANDLE file_;
+};
 
 // settings.json names of MW_EFFECT_*.
 const wchar_t* const kEffectNames[MW_EFFECT_COUNT] = {L"system", L"genie", L"shatter", L"fragments", L"zoom"};
@@ -95,11 +167,22 @@ CornerAction CornerActionFromJson(const json::Value* v) {
 
 // "07:30" -> minutes after midnight; `fallback` for anything else.
 int MinutesFromJson(const json::Value* v, int fallback) {
+    if (!v || v->type != json::Value::String) return fallback;
+    const auto& text = v->str;
+    const auto first = text.find_first_not_of(L" \t\r\n\v\f");
+    if (first == std::wstring::npos) return fallback;
+    const auto end = text.find_last_not_of(L" \t\r\n\v\f") + 1;
+    const auto colon = text.find(L':', first);
+    if (colon == std::wstring::npos || colon == first || colon - first > 2 ||
+        end - colon < 2 || end - colon > 3) return fallback;
     int h = 0, m = 0;
-    if (!v || v->type != json::Value::String || swscanf(v->str.c_str(), L"%d:%d", &h, &m) != 2 || h < 0 || h > 23 ||
-        m < 0 || m > 59) {
-        return fallback;
+    for (size_t i = first; i < end; ++i) {
+        if (i == colon) continue;
+        if (text[i] < L'0' || text[i] > L'9') return fallback;
+        int& part = i < colon ? h : m;
+        part = 10 * part + (text[i] - L'0');
     }
+    if (h > 23 || m > 59) return fallback;
     return h * 60 + m;
 }
 
@@ -224,6 +307,71 @@ json::Value SaveWidgets(const widgets::Config& c, const json::Value* old) {
     return w;
 }
 
+bool Same(const json::Value* a, const json::Value* b) {
+    return a == b || (a && b && *a == *b);
+}
+
+// The host can move, resize and remove existing widgets. Always match by id,
+// never by array index. A concurrent deletion must not resurrect a stale item.
+bool MergeFields(const json::Value& before, const json::Value& edited, const json::Value& original,
+                 json::Value* disk);
+
+bool MergeItems(const json::Value& before, const json::Value& edited, const json::Value* original,
+                json::Value* disk) {
+    if (disk->type != json::Value::Array || !original || original->type != json::Value::Array) return false;
+    auto find = [](auto& list, const std::wstring& id) {
+        return std::find_if(list.begin(), list.end(), [&](const auto& v) { return Str(&v, L"id") == id; });
+    };
+    for (const auto& item : before.items) {
+        const auto id = Str(&item, L"id");
+        auto edit = find(edited.items, id);
+        if (edit != edited.items.end() && *edit == item) continue;
+        auto current = find(disk->items, id);
+        auto old = find(original->items, id);
+        if (old == original->items.end()) return false;
+        if (edit == edited.items.end()) {
+            if (current == disk->items.end()) continue;
+            if (*current != *old) return false;
+            disk->items.erase(current);
+        } else if (current == disk->items.end() || !MergeFields(item, *edit, *old, &*current)) return false;
+    }
+    for (const auto& item : edited.items) {
+        const auto id = Str(&item, L"id");
+        if (find(before.items, id) != before.items.end()) continue;
+        if (find(disk->items, id) != disk->items.end()) return false;
+        disk->items.push_back(item);
+    }
+    return true;
+}
+
+// Compare the two projections to detect user edits, and the two raw documents
+// to distinguish concurrent changes from omitted defaults and unknown fields.
+bool MergeFields(const json::Value& before, const json::Value& edited, const json::Value& original,
+                 json::Value* disk) {
+    for (const auto& [key, value] : edited.members) {
+        const auto* base = before.Get(key.c_str());
+        if (Same(base, &value)) continue;
+        const auto* old = original.Get(key.c_str());
+        const auto* current = disk->Get(key.c_str());
+        if (Same(current, &value)) continue;
+        if (base && value.type == json::Value::Object && base->type == json::Value::Object) {
+            if (current && current->type != json::Value::Object) return false;
+            if (old && !current) return false;
+            auto merged = current ? *current : json::Object();
+            if (!MergeFields(*base, value, old ? *old : json::Object(), &merged)) return false;
+            json::Set(disk, key.c_str(), std::move(merged));
+        } else if (key == L"items" && base && value.type == json::Value::Array && current && old) {
+            auto merged = *current;
+            if (!MergeItems(*base, value, old, &merged)) return false;
+            json::Set(disk, key.c_str(), std::move(merged));
+        } else {
+            if (!Same(old, current)) return false;
+            json::Set(disk, key.c_str(), value);
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 std::vector<std::wstring> DefaultNoInject() {
@@ -266,25 +414,62 @@ void SettingsStore::SetIpcWindow(HWND hwnd) {
     ipcHwnd_ = (uint64_t)(uintptr_t)hwnd;
 }
 
-void SettingsStore::Load() {
+bool SettingsStore::Load() {
     HostSettings d;   // defaults
-    std::wstring text;
-    if (!ReadUtf8File(path_, &text)) {
+    json::Value root;
+    ReadStatus status = ReadDocument(path_, &root);
+    if (status == ReadStatus::Missing && root_.type != json::Value::Object) {
         s_ = d;
         // A new install: the settings window greets the user once (and removes this).
         root_ = json::Object();
         json::Set(&root_, L"welcome", json::Bool(true));
-        Save();
-        Log(L"settings: no file, defaults written to %ls", path_.c_str());
-        return;
+        if (SaveDocument(true)) {
+            loaded_ = true;
+            return true;
+        }
+        root_ = {};
+        root = {};
+        status = ReadDocument(path_, &root);   // a concurrent first launch may have won
     }
-    json::Value root;
-    if (!json::Parse(text, &root) || root.type != json::Value::Object) {
-        s_ = d;
-        root_ = json::Object();
-        Log(L"settings: %ls is not valid JSON, using defaults (the file is left as it is)", path_.c_str());
-        return;
+    if (status != ReadStatus::Ok) {
+        loaded_ = false;
+        Log(L"settings: reload refused (%ls), file left untouched",
+            status == ReadStatus::TooLarge ? L"too large" : status == ReadStatus::Invalid ? L"invalid document"
+            : status == ReadStatus::Missing ? L"file disappeared" : L"read failed");
+        return false;
     }
+    // An older file: new default protections are added to what the user has.
+    bool migrate = root.GetInt(L"settingsVersion", 1) < kSettingsVersion;
+    auto protections = root.GetStrings(L"noInject", d.noInject);
+    if (migrate) {
+        for (const std::wstring& entry : DefaultNoInject()) {
+            bool present = false;
+            for (const std::wstring& have : protections) present = present || _wcsicmp(have.c_str(), entry.c_str()) == 0;
+            if (!present) protections.push_back(entry);
+        }
+        if (!ProgramListFits(protections)) {
+            Log(L"settings: not enough space for all protections during migration");
+            loaded_ = false;
+            return false;
+        }
+    }
+    loaded_ = true;
+    Decode(root);
+    if (migrate) {
+        s_.noInject = std::move(protections);
+        if (SaveDocument(false)) Log(L"settings: updated to version %d", kSettingsVersion);
+        else {
+            baseline_ = s_;
+            loaded_ = false;
+            Log(L"settings: migration not saved, keeping protections in memory");
+        }
+    }
+    return true;
+}
+
+void SettingsStore::Decode(const json::Value& root) {
+    HostSettings d;
+    s_ = d;
     root_ = root;
     s_.enabled = root.GetBool(L"enabled", d.enabled);
     s_.devMode = root.GetBool(L"devMode", d.devMode);
@@ -303,6 +488,7 @@ void SettingsStore::Load() {
     s_.genie.style = StyleFromJson(g->Get(L"style"), d.genie.style);
     s_.genie.durationMs = Clamp(g->GetInt(L"durationMs", d.genie.durationMs), 50, 2000);
     s_.genie.restore = g->GetBool(L"restoreAnimation", d.genie.restore);
+    s_.genie.switchAnimations = g->GetBool(L"switchAnimations", d.genie.switchAnimations);
     s_.genie.openEffect = EffectFromJson(g->Get(L"openAnimation"), d.genie.openEffect);
     s_.genie.closeEffect = EffectFromJson(g->Get(L"closeAnimation"), d.genie.closeEffect);
     s_.genie.openDurationMs = Clamp(g->GetInt(L"openDurationMs", d.genie.openDurationMs), 100, 1500);
@@ -318,6 +504,7 @@ void SettingsStore::Load() {
     s_.genie.windowBorders = g->GetBool(L"windowBorders", d.genie.windowBorders);
     const json::Value* icons = Typed(&root, L"appIcons", json::Value::Object);
     s_.appIcons = icons ? icons->GetBool(L"enabled", d.appIcons) : d.appIcons;
+    if (icons && icons->Get(L"apps")) s_.iconAssignments = *icons->Get(L"apps");
     s_.genie.excluded = g->GetStrings(L"excludedPrograms", d.genie.excluded);
     s_.widgets = LoadWidgets(root.Get(L"widgets"));
     s_.desktop = d.desktop;
@@ -353,22 +540,17 @@ void SettingsStore::Load() {
         i.hoverExpand = is->GetBool(L"hoverExpand", d.island.hoverExpand);
         i.followActive = Str(is, L"monitor") == L"active";
     }
-    Log(L"settings: loaded %ls", path_.c_str());
-
-    // An older file: new default protections are added to what the user has.
-    if (root.GetInt(L"settingsVersion", 1) < kSettingsVersion) {
-        for (const std::wstring& entry : DefaultNoInject()) {
-            bool present = false;
-            for (const std::wstring& have : s_.noInject) present = present || _wcsicmp(have.c_str(), entry.c_str()) == 0;
-            if (!present) s_.noInject.push_back(entry);
-        }
-        Log(L"settings: updated to version %d", kSettingsVersion);
-        Save();
-    }
+    baseline_ = s_;
 }
 
-bool SettingsStore::Save() const {
-    const HostSettings& s = s_;
+bool SettingsStore::Save() {
+    if (loaded_ && SaveDocument(false)) return true;
+    s_ = baseline_;
+    Log(L"settings: write refused, reverting the local edit");
+    return false;
+}
+
+json::Value SettingsStore::Encode(const HostSettings& s) const {
     json::Value root = root_.type == json::Value::Object ? root_ : json::Object();
     json::Set(&root, L"settingsVersion", json::Number(kSettingsVersion));
     json::Set(&root, L"enabled", json::Bool(s.enabled));
@@ -386,6 +568,7 @@ bool SettingsStore::Save() const {
     json::Set(&g, L"style", json::String(kStyleNames[s.genie.style]));
     json::Set(&g, L"durationMs", json::Number(s.genie.durationMs));
     json::Set(&g, L"restoreAnimation", json::Bool(s.genie.restore));
+    json::Set(&g, L"switchAnimations", json::Bool(s.genie.switchAnimations));
     json::Set(&g, L"openAnimation", json::String(kEffectNames[s.genie.openEffect]));
     json::Set(&g, L"closeAnimation", json::String(kEffectNames[s.genie.closeEffect]));
     json::Set(&g, L"openDurationMs", json::Number(s.genie.openDurationMs));
@@ -441,9 +624,33 @@ bool SettingsStore::Save() const {
     json::Set(&is, L"hoverExpand", json::Bool(s.island.hoverExpand));
     json::Set(&is, L"monitor", json::String(s.island.followActive ? L"active" : L"main"));
     json::Set(&root, L"island", is);
+    return root;
+}
+
+bool SettingsStore::SaveDocument(bool create) {
+    if (!ValidLists(s_)) return false;
+    SettingsWriteLock lock(path_);
+    if (!lock.Acquired()) return false;
+    json::Value root = Encode(s_);
+    if (!create) {
+        json::Value disk;
+        if (ReadDocument(path_, &disk) != ReadStatus::Ok) return false;
+        auto before = Encode(baseline_);
+        // Grid units and their coordinates must change together for pre-1.6 profiles.
+        if (const auto* old = Typed(&root_, L"widgets", json::Value::Object); old && Str(old, L"grid") != L"halves") {
+            if (!Same(old, disk.Get(L"widgets"))) return false;
+            json::Set(&before, L"widgets", *old);
+        }
+        if (!MergeFields(before, root, root_, &disk)) return false;
+        if (disk.GetInt(L"settingsVersion", 1) < kSettingsVersion) {
+            json::Set(&disk, L"settingsVersion", json::Number(kSettingsVersion));
+        }
+        root = std::move(disk);
+    }
     std::wstring t = json::Serialize(root) + L"\n";
 
-    int n = WideCharToMultiByte(CP_UTF8, 0, t.c_str(), (int)t.size(), nullptr, 0, nullptr, nullptr);
+    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, t.c_str(), (int)t.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0 || (DWORD)n > kMaxSettingsBytes) return false;
     std::string bytes((size_t)n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, t.c_str(), (int)t.size(), &bytes[0], n, nullptr, nullptr);
 
@@ -455,7 +662,13 @@ bool SettingsStore::Save() const {
     DWORD written = 0;
     bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &written, nullptr) && written == bytes.size();
     CloseHandle(h);
-    ok = ok && MoveFileExW(tmp.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#ifdef MACWIN_SETTINGS_TEST
+    // Let the test process stop exactly between writing the private file and publishing it.
+    extern bool SettingsTestBeforeReplace();
+    if (ok) ok = SettingsTestBeforeReplace();
+#endif
+    ok = ok && MoveFileExW(tmp.c_str(), path_.c_str(), MOVEFILE_WRITE_THROUGH | (create ? 0 : MOVEFILE_REPLACE_EXISTING));
+    if (ok) Decode(root);
     if (!ok) {
         Log(L"settings: saving %ls failed: %lu", path_.c_str(), GetLastError());
         DeleteFileW(tmp.c_str());
@@ -463,8 +676,32 @@ bool SettingsStore::Save() const {
     return ok;
 }
 
+bool SettingsStore::AllowsActivation(DWORD pid) const {
+    if (!SwitchingEnabled() || !view_ || !pid) return false;
+    // The DLL advertises readiness only after its existing process protections
+    // have accepted the process. Do not query or attach to other applications.
+    wchar_t name[96];
+    swprintf(name, 96, MACWIN_ACTIVE_FMT, instance_, pid);
+    HANDLE active = OpenEventW(SYNCHRONIZE, FALSE, name);
+    if (!active) {
+        swprintf(name, 96, MACWIN_ACTIVE32_FMT, instance_, pid);
+        active = OpenEventW(SYNCHRONIZE, FALSE, name);
+    }
+    if (!active) return false;
+    CloseHandle(active);
+    mw::ImageNames image;
+    if (!mw::ProcessImageNames(pid, &image)) return false;
+    if (wcscmp(image.base, MACWIN_SETTINGS_EXE) == 0) return true;
+    return !mw::ListMatches(view_->noInject, image) && !mw::ListMatches(view_->genieExcluded, image) &&
+           (!s_.devMode || mw::ListMatches(view_->devAllowlist, image));
+}
+
 void SettingsStore::Write(bool enabled) {
     if (!view_) return;
+    if (!ValidLists(s_)) {
+        Log(L"settings: refusing to publish an incomplete list");
+        return;
+    }
     SharedSettings* v = view_;
     InterlockedIncrement(&v->seq);   // odd: readers retry
     MemoryBarrier();
@@ -488,10 +725,10 @@ void SettingsStore::Write(bool enabled) {
     v->genieMeshQuality = s_.genie.meshQuality;
     v->cornerRadius = s_.genie.cornerRadius;
     v->cornerSmoothing = s_.genie.cornerSmoothing;
-    // Round corners on every program's windows, always the smooth ones Windows draws (the
-    // switches for both are gone; DLLs still read them).
+    // Let DWM draw its own 8 px circle. For other shapes the DLL checks each window
+    // before replacing its frame, keeping native rounding wherever a cut would hurt it.
     v->windowCorners = 1;
-    v->smoothCorners = 1;
+    v->smoothCorners = v->cornerSmoothing == 0 && v->cornerRadius == 8;
     v->hideBorders = s_.genie.windowBorders ? 0 : 1;
     v->appIcons = s_.appIcons ? 1 : 0;
     v->reduceMotion = ReduceMotion() ? 1 : 0;

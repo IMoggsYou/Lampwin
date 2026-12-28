@@ -41,9 +41,10 @@
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.corners.radius.title}" Description="{l:Tr settings.corners.radius.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="0" Maximum="30"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="0" Maximum="40"
+                                AutomationProperties.Name="{l:Tr settings.corners.radius.title}"
                                 TickFrequency="1" SmallChange="1" LargeChange="4" Value="{Binding CornerRadius}"/>
-                        <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
+                        <TextBlock MinWidth="{l:UnitWidth settings.unit.px}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
                                    Text="{Binding CornerRadius, Converter={StaticResource Unit.Px}}"/>
                     </StackPanel>

@@ -7,16 +7,9 @@
 // region, and a region switches DWM's frame off for that window: no shadow, no 1 px
 // border, no DWM title bar or caption buttons (Windows falls back to the old "basic"
 // frame), and no anti-aliasing. So only windows that draw their whole frame themselves
-// are cut: Chromium / Electron windows (Chrome, Brave, Edge, Discord, VS Code, ...)
-// whose client area is the entire visible window. Windows with a system title bar keep
-// Windows 11's corners. Maximized and full-screen windows stay square, and Windows 11's
-// own 8 px circular corner is left to DWM.
-//
-// The host now always asks for smooth corners, so nothing is cut: Windows itself draws every
-// corner, anti-aliased, 8 px, and MacWin asks it to round the windows it would leave square
-// (UpdateLook). The region below is kept for older settings files' sake (a host that sets
-// smoothCorners to 0) and gives other radii and the squircle, whose edge is whole pixels.
-// Borders turned off: no DWM border on any window, no edge on the shade.
+// are cut, including Chromium, Electron and GPUI (Discord Phoenix). Windows with a
+// system title bar, a system backdrop or their own transparency keep DWM's frame.
+// Maximized and full-screen windows stay square. Windows 11's 8 px circle is DWM's.
 //
 // The region is the client area, which a region does not change (DWM's extended frame
 // bounds collapse to the window rect once a region is set). It follows the window from
@@ -59,16 +52,14 @@ struct Cut {
     int radius;      // px, window coordinates
     int smoothing;   // percent
     bool region;     // our window region is set
-    bool square;     // we set DWMWCP_DONOTROUND (radius 0)
+    bool hideBorder; // DWM's border is hidden while cut or by the user's preference
+    int originalCorner = DWMWCP_DEFAULT;   // may have been set before we were loaded
     HWND shade = nullptr;          // shadow + edge window (with a region only)
     struct ShadeVisuals* vis = nullptr;   // its DirectComposition content (owned)
     HWND grip = nullptr;           // invisible resize border around the window
     int gripW = 0, gripH = 0;      // frame size its region was made for
     RECT arranged = {};            // window rect FitArranged gave a snapped window
     bool arrangedSet = false;
-    // The program's own values of the DWM attributes overridden while cut (kOverrides).
-    bool overridden = false;
-    int saved[3] = {};
 };
 
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -107,36 +98,8 @@ bool ExcludedHere(const SharedSettings* s) {
     return r;
 }
 
-void SetCornerPreference(HWND h, DWM_WINDOW_CORNER_PREFERENCE pref) {
-    DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
-}
-
 typedef HRESULT(WINAPI* DwmSetWindowAttribute_t)(HWND, DWORD, LPCVOID, DWORD);
 DwmSetWindowAttribute_t DwmSetWindowAttribute_Original;
-
-// DWM attributes a cut window must not have. Once a window has a region, DWM's frame
-// bounds collapse to the whole window rect, invisible resize border included, and DWM
-// applies these to that rect instead of the cut shape: Mica / acrylic shows as a gray
-// square around the window, Windows 11's rounded corner and border (which Electron asks
-// for) as an outline a few px outside it. While cut they are off; what the program set,
-// before or meanwhile (DwmSetWindowAttribute_Hook), is given back afterwards.
-struct Override {
-    DWORD attr;
-    int value;      // ours
-    int fallback;   // the program's, if it cannot be read
-};
-const Override kOverrides[3] = {
-    {DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE, DWMSBT_AUTO},
-    {DWMWA_BORDER_COLOR, (int)DWMWA_COLOR_NONE, (int)DWMWA_COLOR_DEFAULT},
-    {DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_DEFAULT},
-};
-
-int OverrideIndex(DWORD attr) {
-    for (int i = 0; i < 3; ++i) {
-        if (kOverrides[i].attr == attr) return i;
-    }
-    return -1;
-}
 
 // Bypasses our own hook (see DwmSetWindowAttribute_Hook).
 void SetDwmInt(HWND h, DWORD attr, int value) {
@@ -144,10 +107,8 @@ void SetDwmInt(HWND h, DWORD attr, int value) {
     set(h, attr, &value, sizeof(value));
 }
 
-// DWM cannot be asked for a window's border color (DwmGetWindowAttribute refuses
-// DWMWA_BORDER_COLOR), and its corner preference is documented as set-only, so the ones
-// a program sets are noted when it sets them (OverrideSlow), for every window, until it
-// is cut. Under g_lock.
+// DWM refuses reads of DWMWA_BORDER_COLOR, and its corner preference is documented
+// as set-only. Keep the latest request even while our own value is in use. Under g_lock.
 std::unordered_map<HWND, int> g_programBorder;
 std::unordered_map<HWND, int> g_programCorner;
 
@@ -180,32 +141,30 @@ LookState TakeLook(HWND h) {
     return look;
 }
 
-void TakeOverrides(HWND h, int* saved) {
-    // Values MacWin's look set are not the program's: those are given back instead.
-    const LookState look = TakeLook(h);
-    for (int i = 0; i < 3; ++i) {
-        const DWORD attr = kOverrides[i].attr;
-        int v = 0;
-        saved[i] = SUCCEEDED(DwmGetWindowAttribute(h, attr, &v, sizeof(v))) ? v : kOverrides[i].fallback;
-        if (attr == DWMWA_BORDER_COLOR) saved[i] = ProgramValue(g_programBorder, h, saved[i]);
-        if (attr == DWMWA_WINDOW_CORNER_PREFERENCE && look.round) {
-            saved[i] = ProgramValue(g_programCorner, h, DWMWCP_DEFAULT);
-        }
-        SetDwmInt(h, attr, kOverrides[i].value);
-    }
+// A region removes the system material behind the client area. In ChatGPT / Codex
+// the sidebar depends on that material, so clipping it can expose the desktop. Never
+// change the backdrop, including when an app asks for one after showing its window.
+bool HasSystemBackdrop(int type) {
+    return type != DWMSBT_AUTO && type != DWMSBT_NONE;
 }
 
-void GiveBackOverrides(HWND h, const int* saved) {
-    for (int i = 0; i < 3; ++i) SetDwmInt(h, kOverrides[i].attr, saved[i]);
+bool CanClipBackdrop(HWND h) {
+    int type = DWMSBT_AUTO;
+    // Without the hook a later change would go unnoticed. Stay with DWM in that case.
+    return DwmSetWindowAttribute_Original &&
+           SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type))) &&
+           !HasSystemBackdrop(type);
 }
 
-// Chromium / Electron (Chrome, Brave, Edge, Discord, VS Code, Spotify, ...) draws its
-// title bar and caption buttons itself. With the system frame (Electron's default) the
-// client area starts under a system title bar - that one is not ours to cut. Read while
-// the window has no region, so DWM's extended frame bounds still mean the visible frame.
+bool KnownFrameClass(HWND h) {
+    wchar_t cls[64];
+    if (!GetClassNameW(h, cls, ARRAYSIZE(cls))) return false;
+    return wcsncmp(cls, L"Chrome_WidgetWin_", 17) == 0 || wcscmp(cls, L"Zed::Window") == 0;
+}
+
+// Only custom frames whose client area fills the visible window. Check before
+// applying the region, while DWM's extended bounds still describe the visible frame.
 bool DrawsOwnFrame(HWND h) {
-    wchar_t cls[32];
-    if (!GetClassNameW(h, cls, 32) || wcsncmp(cls, L"Chrome_WidgetWin_", 17) != 0) return false;
     DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     RECT frame, client;
     POINT origin = {0, 0};
@@ -224,11 +183,17 @@ bool DrawsOwnFrame(HWND h) {
 // frame itself.
 bool Eligible(HWND h, LONG_PTR style) {
     if ((style & WS_CAPTION) != WS_CAPTION && !(style & WS_THICKFRAME)) return false;
-    // Layered windows usually paint their own shape with per-pixel alpha - not ours to
-    // cut. Chromium's transparent windows (Claude) are layered too but drawn through
-    // DirectComposition (no redirection bitmap); their shape is the client area.
-    const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-    if ((ex & WS_EX_LAYERED) && !(ex & WS_EX_NOREDIRECTIONBITMAP)) return false;
+    if (!KnownFrameClass(h)) {
+        // An unknown frame needs explicit evidence of client-side rendering.
+        // AUTO or a redirection-less surface may still depend on DWM materials.
+        BOOL nc = TRUE;
+        int backdrop = DWMSBT_AUTO;
+        if (!(style & WS_THICKFRAME) || GetWindow(h, GW_OWNER) ||
+            (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) ||
+            FAILED(DwmGetWindowAttribute(h, DWMWA_NCRENDERING_ENABLED, &nc, sizeof(nc))) || nc ||
+            FAILED(DwmGetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop))) ||
+            backdrop != DWMSBT_NONE) return false;
+    }
     RECT box;
     if (GetWindowRgnBox(h, &box) != ERROR) return false;
     DWORD pref = 0;
@@ -278,23 +243,47 @@ HRGN MakeRegion(const RECT& frame, int radius, int smoothing) {
         return d < 0 ? 0 : d;
     };
 
-    std::vector<RECT> rects;
-    rects.reserve(2 * (size_t)rows + 1);
+    const size_t capacity = 2 * (size_t)rows + 1;
+    const size_t bytes = sizeof(RGNDATAHEADER) + capacity * sizeof(RECT);
+    auto* data = (RGNDATA*)new (std::nothrow) unsigned char[bytes];
+    if (!data) return nullptr;
+    auto* rects = (RECT*)data->Buffer;
+    DWORD count = 0;
     for (int y = 0; y < h;) {
         int d = inset(y), next = y + 1;
         while (next < h && inset(next) == d) ++next;
-        if (2 * d < w) rects.push_back({frame.left + d, frame.top + y, frame.right - d, frame.top + next});
+        if (2 * d < w) rects[count++] = {frame.left + d, frame.top + y, frame.right - d, frame.top + next};
         y = next;
     }
-    std::vector<char> buf(sizeof(RGNDATAHEADER) + rects.size() * sizeof(RECT));
-    auto* data = (RGNDATA*)buf.data();
     data->rdh.dwSize = sizeof(RGNDATAHEADER);
     data->rdh.iType = RDH_RECTANGLES;
-    data->rdh.nCount = (DWORD)rects.size();
-    data->rdh.nRgnSize = 0;
+    data->rdh.nCount = count;
+    data->rdh.nRgnSize = count * sizeof(RECT);
     data->rdh.rcBound = frame;
-    memcpy(data->Buffer, rects.data(), rects.size() * sizeof(RECT));
-    return ExtCreateRegion(nullptr, (DWORD)buf.size(), data);
+    HRGN result = count ? ExtCreateRegion(nullptr, sizeof(RGNDATAHEADER) + count * sizeof(RECT), data) : nullptr;
+    delete[] (unsigned char*)data;
+    return result;
+}
+
+enum class RegionOwner { Missing, Lampwin, Other };
+
+// SetWindowRgn transfers ownership. Compare copies instead of retaining or
+// deleting a region that belongs to Windows. An app can replace it with a
+// different shape even when the bounding rectangle stays exactly the same.
+RegionOwner RegionOf(HWND h, const Cut& c) {
+    RECT box;
+    if (GetWindowRgnBox(h, &box) == ERROR) return RegionOwner::Missing;
+    if (!c.region || !EqualRect(&box, &c.frame)) return RegionOwner::Other;
+    static const auto read = (decltype(&GetWindowRgn))(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                                                                            "GetWindowRgn");
+    static const auto equal = (decltype(&EqualRgn))(void*)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "EqualRgn");
+    if (!read || !equal) return RegionOwner::Other;
+    HRGN current = CreateRectRgn(0, 0, 0, 0);
+    HRGN expected = MakeRegion(c.frame, c.radius, c.smoothing);
+    const bool ours = current && expected && read(h, current) != ERROR && equal(current, expected);
+    if (current) DeleteObject(current);
+    if (expected) DeleteObject(expected);
+    return ours ? RegionOwner::Lampwin : RegionOwner::Other;
 }
 
 // ---------------------------------------------------------------------------
@@ -830,7 +819,10 @@ HWND CreateGrip(HWND owner) {
     HWND grip = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kGripClass, L"", WS_POPUP, 0, 0,
                                 1, 1, owner, nullptr, g_hModule, nullptr);
     if (!grip) return nullptr;
-    SetLayeredWindowAttributes(grip, 0, 1, LWA_ALPHA);   // invisible, still takes the mouse
+    if (!SetLayeredWindowAttributes(grip, 0, 1, LWA_ALPHA)) {
+        DestroyWindow(grip);
+        return nullptr;
+    }
     BOOL on = TRUE;
     DwmSetWindowAttribute(grip, DWMWA_TRANSITIONS_FORCEDISABLED, &on, sizeof(on));
     DwmSetWindowAttribute(grip, DWMWA_EXCLUDED_FROM_PEEK, &on, sizeof(on));
@@ -851,13 +843,17 @@ void DestroyGrip(HWND grip) {
 
 // The ring the grip covers: band px around the window, minus the window's shape (so the
 // spots the rounded corners leave free size the window too).
-void ShapeGrip(HWND grip, int fw, int fh, int band, int radius, int smoothing) {
+bool ShapeGrip(HWND grip, int fw, int fh, int band, int radius, int smoothing) {
+    if (band <= 0 || fw <= 0 || fh <= 0) return false;
     HRGN ring = CreateRectRgn(0, 0, fw + 2 * band, fh + 2 * band);
+    if (!ring) return false;
     RECT inner = {band, band, band + fw, band + fh};
     HRGN hole = MakeRegion(inner, radius, smoothing);
-    if (ring && hole) CombineRgn(ring, ring, hole, RGN_DIFF);
+    const bool valid = hole && CombineRgn(ring, ring, hole, RGN_DIFF) == COMPLEXREGION;
     if (hole) DeleteObject(hole);
-    if (ring && !SetWindowRgn(grip, ring, FALSE)) DeleteObject(ring);
+    if (valid && SetWindowRgn(grip, ring, FALSE)) return true;
+    DeleteObject(ring);
+    return false;
 }
 
 void Uncut(HWND h);
@@ -913,6 +909,14 @@ void PlaceShade(HWND h, bool render) {
             drawn = LayoutShade(c.vis, c.shade, W, H, c.radius, c.smoothing, dpi, lines, l, render);
             ReleaseSRWLockExclusive(&g_gpuLock);
         }
+        const int band = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        if (!c.grip || ((render || fw != c.gripW || fh != c.gripH) &&
+                        !ShapeGrip(c.grip, fw, fh, band, c.radius, c.smoothing))) {
+            if (c.grip) ShowWindow(c.grip, SW_HIDE);
+            if (old) SetThreadDpiAwarenessContext(old);
+            Uncut(h);
+            return;
+        }
         HDWP defer = BeginDeferWindowPos(2);
         auto move = [&](HWND w, int x, int y, int cx, int cy, UINT flags) {
             flags |= SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
@@ -920,23 +924,19 @@ void PlaceShade(HWND h, bool render) {
             if (!defer) SetWindowPos(w, nullptr, x, y, cx, cy, flags);
         };
         if (c.shade) move(c.shade, left - l.margin, top - l.margin, W, H, drawn ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
-        if (c.grip) {
-            const int band = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-            SetWindowLongPtrW(c.grip, GWLP_USERDATA, band);
-            if (render || fw != c.gripW || fh != c.gripH) {
-                ShapeGrip(c.grip, fw, fh, band, c.radius, c.smoothing);
-                c.gripW = fw;
-                c.gripH = fh;
-            }
-            move(c.grip, left - band, top - band, fw + 2 * band, fh + 2 * band, SWP_SHOWWINDOW);
+        SetWindowLongPtrW(c.grip, GWLP_USERDATA, band);
+        move(c.grip, left - band, top - band, fw + 2 * band, fh + 2 * band, SWP_SHOWWINDOW);
+        if (defer && !EndDeferWindowPos(defer)) {
+            if (old) SetThreadDpiAwarenessContext(old);
+            Uncut(h);
+            return;
         }
-        if (defer) EndDeferWindowPos(defer);
 
         AcquireSRWLockExclusive(&g_lock);
         auto it = g_cuts.find(h);
         if (it != g_cuts.end()) {
-            it->second.gripW = c.gripW;
-            it->second.gripH = c.gripH;
+            it->second.gripW = fw;
+            it->second.gripH = fh;
         }
         ReleaseSRWLockExclusive(&g_lock);
     }
@@ -965,9 +965,12 @@ void Uncut(HWND h) {
     DestroyShade(c.shade);
     FreeVisuals(c.vis);
     DestroyGrip(c.grip);
-    if (c.overridden) GiveBackOverrides(h, c.saved);
-    if (c.region) SetWindowRgn(h, nullptr, TRUE);
-    if (c.square) SetCornerPreference(h, DWMWCP_DEFAULT);
+    RemovePropW(h, MACWIN_REGION_PROP);
+    if (c.region && RegionOf(h, c) == RegionOwner::Lampwin) SetWindowRgn(h, nullptr, TRUE);
+    SetDwmInt(h, DWMWA_WINDOW_CORNER_PREFERENCE, ProgramValue(g_programCorner, h, c.originalCorner));
+    if (c.hideBorder) {
+        SetDwmInt(h, DWMWA_BORDER_COLOR, ProgramValue(g_programBorder, h, (int)DWMWA_COLOR_DEFAULT));
+    }
     --t_cutting;
 }
 
@@ -984,15 +987,18 @@ void UpdateCut(HWND h) {
     }
     Cut prev;
     bool had = FindCut(h, &prev);
+    const auto owner = had ? RegionOf(h, prev) : RegionOwner::Missing;
+    if (owner == RegionOwner::Other) {
+        Uncut(h);
+        return;
+    }
 
     const SharedSettings* s = Settings();
-    bool want = s && s->windowCorners && EffectsActiveHere() && !ExcludedHere(s) && !(style & WS_MAXIMIZE);
-    int base = s ? s->cornerRadius : 0, smoothing = s ? s->cornerSmoothing : 0;
-    // Windows 11's own corner (circular, 8 px) is DWM's: it keeps the shadow and border.
-    // Smooth corners leave every window to DWM (UpdateLook rounds the ones it would not).
-    if (want && (s->smoothCorners || (smoothing == 0 && base == 8))) want = false;
-    if (!want || (!had && !Eligible(h, style))) {
-        if (had && !want) Uncut(h);
+    if (!s || !s->windowCorners || s->smoothCorners || (style & WS_MAXIMIZE) ||
+        !EffectsActiveHere() || ExcludedHere(s) ||
+        (GetWindowLongPtrW(h, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ||
+        (!had && !Eligible(h, style)) || !CanClipBackdrop(h)) {
+        if (had) Uncut(h);
         return;
     }
     RECT frame;
@@ -1011,42 +1017,58 @@ void UpdateCut(HWND h) {
         next.arrangedSet = prev.arrangedSet;
     }
     next.frame = frame;
-    next.radius = MulDiv(base, (int)GetDpiForWindow(h), 96);
-    next.smoothing = smoothing;
+    next.radius = MulDiv(s->cornerRadius, (int)GetDpiForWindow(h), 96);
+    next.smoothing = s->cornerSmoothing;
     next.region = next.radius > 0;
-    next.square = next.radius == 0;
-    RECT box;
+    next.hideBorder = next.region || s->hideBorders;
     if (had && EqualRect(&prev.frame, &next.frame) && prev.radius == next.radius &&
-        prev.smoothing == next.smoothing &&
-        (!next.region || GetWindowRgnBox(h, &box) != ERROR)) {   // Chromium may reset the region
+        prev.smoothing == next.smoothing && prev.hideBorder == next.hideBorder &&
+        (!next.region || owner == RegionOwner::Lampwin)) {   // Chromium may reset the region
         PlaceShade(h, false);
         return;
     }
-    if (had && prev.overridden) {
-        next.overridden = true;
-        memcpy(next.saved, prev.saved, sizeof(next.saved));
-    }
-    if (next.region && !next.overridden) {
-        TakeOverrides(h, next.saved);
-        next.overridden = true;
-    } else if (!next.region && next.overridden) {   // square: no region, DWM's frame is right
-        GiveBackOverrides(h, next.saved);
-        next.overridden = false;
+    bool borderWasHidden;
+    if (had) {
+        next.originalCorner = prev.originalCorner;
+        borderWasHidden = prev.hideBorder;
+    } else {
+        const LookState look = TakeLook(h);
+        borderWasHidden = look.noBorder;
+        if (!look.round) {
+            DwmGetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &next.originalCorner, sizeof(next.originalCorner));
+        }
     }
     AcquireSRWLockExclusive(&g_lock);
     g_cuts[h] = next;
     ReleaseSRWLockExclusive(&g_lock);
 
     ++t_cutting;
-    if (next.square != (had && prev.square)) SetCornerPreference(h, next.square ? DWMWCP_DONOTROUND : DWMWCP_DEFAULT);
+    if (!had) SetDwmInt(h, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
+    if (next.hideBorder != borderWasHidden) {
+        SetDwmInt(h, DWMWA_BORDER_COLOR, next.hideBorder ? (int)DWMWA_COLOR_NONE
+                                                        : ProgramValue(g_programBorder, h, (int)DWMWA_COLOR_DEFAULT));
+    }
     const bool newShape = !had || !prev.region || prev.radius != next.radius || prev.smoothing != next.smoothing;
     if (next.region) {
         // No forced repaint for a resize: the program repaints for its new size anyway,
         // and a second full repaint per step is what made resizing stutter.
         HRGN rgn = MakeRegion(frame, next.radius, next.smoothing);
-        if (rgn && !SetWindowRgn(h, rgn, newShape)) DeleteObject(rgn);   // on success the system owns it
+        if (!rgn || !SetWindowRgn(h, rgn, newShape)) {
+            if (rgn) DeleteObject(rgn);   // on success the system owns it
+            if (had && owner == RegionOwner::Lampwin && RegionOf(h, prev) == RegionOwner::Lampwin)
+                SetWindowRgn(h, nullptr, TRUE);
+            --t_cutting;
+            Uncut(h);
+            return;
+        }
+        if (!SetPropW(h, MACWIN_REGION_PROP, (HANDLE)(uintptr_t)((next.radius << 8) | next.smoothing))) {
+            --t_cutting;
+            Uncut(h);
+            return;
+        }
     } else if (had && prev.region) {
-        SetWindowRgn(h, nullptr, TRUE);
+        RemovePropW(h, MACWIN_REGION_PROP);
+        if (RegionOf(h, prev) == RegionOwner::Lampwin) SetWindowRgn(h, nullptr, TRUE);
     }
     if (!next.region && had && prev.region) {   // square now: DWM's frame is back
         DestroyShade(next.shade);
@@ -1128,7 +1150,7 @@ void UpdateLook(HWND h) {
     const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
     // Minimized or hidden: it keeps its look for when it comes back.
     if ((style & (WS_CHILD | WS_MINIMIZE)) || !(style & WS_VISIBLE)) return;
-    if (FindCut(h, nullptr)) return;   // a cut window's attributes are the cut's (TakeOverrides)
+    if (FindCut(h, nullptr)) return;   // UpdateCut handles both attributes
     LookState prev;
     AcquireSRWLockShared(&g_lock);
     auto it = g_looks.find(h);
@@ -1248,6 +1270,7 @@ LRESULT CornersDefWindowProc(DefWindowProcFn original, HWND h, UINT msg, WPARAM 
     HookScope scope;
     if (msg == WM_NCDESTROY) {
         ShadeVisuals* vis = nullptr;
+        RemovePropW(h, MACWIN_REGION_PROP);
         AcquireSRWLockExclusive(&g_lock);
         auto it = g_cuts.find(h);
         if (it != g_cuts.end()) {
@@ -1358,33 +1381,39 @@ bool CornersOnShutdown() {
     return !g_gripLeft;
 }
 
-// A program setting one of the overridden attributes on a cut window (Chromium sets its
-// backdrop on theme changes): remembered for the uncut, ours stays meanwhile. On a window
-// with MacWin's look: a border colour is remembered (no border stays while borders are
-// off); a corner the program asks for itself is its own from then on.
 namespace {
 
+// A theme change can add or remove a backdrop. Let DWM apply the request as-is,
+// then recheck the region on the owning thread, outside the app's DWM call.
+__attribute__((noinline)) HRESULT WINAPI BackdropSlow(HWND h, DWORD attr, LPCVOID data, DWORD size) {
+    HookScope scope;
+    HRESULT hr = DwmSetWindowAttribute_Original(h, attr, data, size);
+    if (FAILED(hr) || !data || size != sizeof(int) || g_cornersMsg == 0xFFFFFFFFu ||
+        g_unloading.load(std::memory_order_relaxed) || !IsWindowVisible(h)) return hr;
+    const bool allowCut = !HasSystemBackdrop(*(const int*)data);
+    if (allowCut != FindCut(h, nullptr)) PostMessageW(h, g_cornersMsg, kRefresh, 0);
+    return hr;
+}
+
+// Remember the program's preference so it survives a change of shape or a shutdown.
 __attribute__((noinline)) HRESULT WINAPI OverrideSlow(HWND h, DWORD attr, LPCVOID data, DWORD size) {
     HookScope scope;
-    const int i = OverrideIndex(attr);
-    if (i >= 0 && data && size == sizeof(int)) {
+    if (data && size == sizeof(int)) {
         const int value = *(const int*)data;
-        bool keepNoBorder = false;
+        const bool border = attr == DWMWA_BORDER_COLOR;
         AcquireSRWLockExclusive(&g_lock);
-        auto it = g_cuts.find(h);
-        bool cut = it != g_cuts.end() && it->second.overridden;
-        if (cut) it->second.saved[i] = value;
-        if (!cut && attr == DWMWA_BORDER_COLOR) g_programBorder[h] = value;
-        if (!cut && attr == DWMWA_WINDOW_CORNER_PREFERENCE) g_programCorner[h] = value;
-        auto look = cut ? g_looks.end() : g_looks.find(h);
+        (border ? g_programBorder : g_programCorner)[h] = value;
+        auto cut = g_cuts.find(h);
+        bool overrideValue = cut != g_cuts.end() && (!border || cut->second.hideBorder);
+        auto look = g_looks.find(h);
         if (look != g_looks.end()) {
-            if (attr == DWMWA_BORDER_COLOR) keepNoBorder = look->second.noBorder;
-            if (attr == DWMWA_WINDOW_CORNER_PREFERENCE) look->second.round = false;
+            if (border) overrideValue = look->second.noBorder;
+            else look->second.round = false;
             if (!look->second.round && !look->second.noBorder) g_looks.erase(look);
         }
         ReleaseSRWLockExclusive(&g_lock);
-        if (cut || keepNoBorder) {
-            int ours = cut ? kOverrides[i].value : (int)DWMWA_COLOR_NONE;
+        if (overrideValue) {
+            int ours = border ? (int)DWMWA_COLOR_NONE : DWMWCP_DONOTROUND;
             return DwmSetWindowAttribute_Original(h, attr, &ours, sizeof(ours));
         }
     }
@@ -1401,7 +1430,8 @@ __attribute__((noinline)) HRESULT WINAPI CloakSlow(HWND h, DWORD attr, LPCVOID d
 }
 
 HRESULT WINAPI DwmSetWindowAttribute_Hook(HWND h, DWORD attr, LPCVOID data, DWORD size) {
-    if (attr == DWMWA_SYSTEMBACKDROP_TYPE || attr == DWMWA_BORDER_COLOR || attr == DWMWA_WINDOW_CORNER_PREFERENCE) {
+    if (attr == DWMWA_SYSTEMBACKDROP_TYPE) MW_MUSTTAIL return BackdropSlow(h, attr, data, size);
+    if (attr == DWMWA_BORDER_COLOR || attr == DWMWA_WINDOW_CORNER_PREFERENCE) {
         MW_MUSTTAIL return OverrideSlow(h, attr, data, size);
     }
     if (attr == DWMWA_CLOAK) MW_MUSTTAIL return CloakSlow(h, attr, data, size);

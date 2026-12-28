@@ -38,12 +38,14 @@ Windows wysyła mniej danych o Tobie. Lekki, darmowy i open source.
 - 🪟 **Otwieranie i zamykanie** okien efektem dżina, z ikony programu i do niej, albo
   efektem **Zoom** (z miejsca, w które kliknięto), **Rozpad** lub **Odłamki** (okno
   pęka na kawałki szkła, które odlatują w 3D).
-- ↩️ **Odwracanie w locie** — kliknij jeszcze raz w trakcie, a dżin zawróci dokładnie z tego
-  miejsca. Win+D animuje wszystkie okna naraz. Gdy w Windows wyłączysz *Efekty animacji*,
-  Lampwin też przestaje animować.
-- ⬛ **Gładkie rogi** — wygładzone zaokrąglenie samego Windows w każdym programie, także
-  w oknach, które Windows zostawia kwadratowe, i przełącznik cienkiego obramowania okien.
-  Squircle z macOS o dowolnym promieniu jest używany w animacji i w oknie ustawień.
+- **Przełączanie otwartych okien** na krótko podświetla krawędź aktywnego okna.
+  Ta opcja ma osobny przełącznik w sekcji **Animacje okien** i respektuje ustawienie ruchu w Windows.
+- **Odwracanie w locie** pozwala zawrócić w trakcie minimalizacji lub przywracania.
+  Win+D może animować kilka obsługiwanych okien jednocześnie.
+- ⬛ **Rogi okien** — wybierz squircle z macOS albo zaokrąglenie Windows i ustaw promień.
+  Zgodne ramki aplikacji obsługują własny kształt. Gdy Lampwin wykryje systemowy materiał
+  tła, pozostawia natywne zaokrąglenie Windows, aby zachować wygląd okna.
+  Możesz też ukryć cienkie obramowanie okien.
 - 🗓️ **Widżety na pulpicie** — zegar, kalendarz, pogoda, wskaźniki systemu, bateria,
   szybkość sieci, notatka, zdjęcie, odliczanie do wybranego dnia i to, co teraz gra, jasne
   albo ciemne. Leżą na
@@ -82,13 +84,12 @@ Windows wysyła mniej danych o Tobie. Lekki, darmowy i open source.
 - 🌍 **11 języków**, wybieranych automatycznie z Windows (zobacz [Języki](#języki)).
 - 🔄 **Automatyczne aktualizacje** z GitHuba, sprawdzane sumą SHA-256 — instalowane w tle
   albo proponowane z krótkim „co nowego” przy otwarciu ustawień.
-- 🚀 **Startuje razem z Windows**, siedzi w obszarze powiadomień, w spoczynku nie używa
-  procesora.
+- **Opcjonalny start z Windows** i menu w obszarze powiadomień.
 - 🛡️ **Bezpieczny z założenia** — nie wchodzi do procesów systemowych ani gier z anty-cheatem,
   przy każdym problemie wraca do zwykłej animacji Windows, a **Ctrl+Alt+Shift+F12**
   natychmiast go wyłącza.
-- 🖥️ **Każdy komputer z Windows 11** — karty AMD, Intel i NVIDIA albo żadna (wtedy rysuje na
-  procesorze). Animuje też programy 32-bitowe i uruchomione jako administrator.
+- **Windows 11 x64** z Direct3D 11 lub renderowaniem programowym. Moduł obsługujący programy
+  32-bitowe może pominąć ich pierwsze otwarcie. Obsługa okien administratora wymaga instalacji.
 
 ## Zrzuty ekranu
 
@@ -160,22 +161,14 @@ zobacz [docs/TRANSLATING.md](docs/TRANSLATING.md); nie trzeba niczego budować.
 
 ## Lekki dla komputera
 
-Zmierzone na Windows 11 z kartą NVIDIA GeForce RTX 2070, MacWin 1.0.0, 30 sekund bezczynności:
+Renderer czeka na zdarzenia, gdy nie ma animacji ani zadań odtwarzania grafiki.
+Proces w zasobniku nadal sprawdza gry i aktualizacje. Koszt zależy od włączonych opcji.
+Zegar z sekundnikiem odświeża się co sekundę. Wyspa odczytuje sesje multimedialne przy
+włączonej obsłudze muzyki. Pamięć GPU zajmują m.in. ostatnie obrazy okien i powierzchnie do ponownego użycia.
 
-| Proces | Procesor w spoczynku | Pamięć |
-| --- | --- | --- |
-| `MacWin.exe` (zasobnik, renderer) | 0 ms | ok. 52 MB (głównie sterownik karty) |
-| `MacWinHelper32.exe` (programy 32-bitowe) | 0 ms | ok. 9 MB |
-| `MacWinHook64.dll` w każdym programie | — | ok. 340 KB |
-
-Między animacjami nic nie działa: żadnego odpytywania ani timerów. Jedna klatka dżina to
-ok. 0,3 ms pracy procesora.
-
-Widżety nic nie kosztują, dopóki żadnego nie dodasz. Widżet jest przerysowywany tylko wtedy,
-gdy coś się na nim zmienia — raz na minutę, co dwie sekundy dla wskaźników systemu, co
-sekundę dla zegara ze wskazówką sekundową (ok. 0,4 ms procesora na tyknięcie, rysowane są
-tylko wskazówki) — i wcale, gdy ekran jest wyłączony, komputer zablokowany albo działa gra
-na pełnym ekranie.
+Przy pomiarach zapisz wersję, tryb monitora i aktywne funkcje. [Instrukcja testów](docs/BUILDING.md#animation-diagnostics)
+rozróżnia czas do przekazania pierwszej klatki, odstępy między kolejnymi klatkami
+oraz faktyczną prezentację obrazu na ekranie.
 
 ## Prywatność
 
@@ -232,8 +225,9 @@ przy każdym logowaniu.
 <details>
 <summary><b>Dlaczego Eksplorator plików i Notatnik zostają przy rogach Windows 11?</b></summary>
 
-Okna z systemowym paskiem tytułu psują się po zmianie kształtu. Dlatego każdy program ma
-rogi zaokrąglone przez Windows; Lampwin daje squircle dżinowi i swojemu oknu ustawień.
+Zmiana kształtu okna z systemowym paskiem tytułu może zakłócić działanie jego przycisków.
+Dlatego Lampwin zostawia w takich oknach rogi Windows. To samo dotyczy okien z tłem Mica
+lub Acrylic, dzięki czemu w ChatGPT i Codexie tło pozostaje na miejscu.
 </details>
 
 <details>

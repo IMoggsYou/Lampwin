@@ -17,6 +17,7 @@ struct Value {
     std::wstring str;
     std::vector<Value> items;
     std::vector<std::pair<std::wstring, Value>> members;
+    bool operator==(const Value&) const = default;
 
     const Value* Get(const wchar_t* key) const;
     bool GetBool(const wchar_t* key, bool fallback) const;

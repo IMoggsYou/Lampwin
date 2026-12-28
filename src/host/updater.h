@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <string>
 #include <thread>
+#include <atomic>
 
 // Updates from GitHub Releases (IMoggsYou/Lampwin), in MacWin.exe so they also work
 // without the settings app. A background thread asks the GitHub API for the latest
@@ -29,6 +30,9 @@ bool ParseLatestRelease(const std::wstring& json, Release* out);
 // The hash for `fileName` in a SHA256SUMS.txt ("<64 hex>  <name>" lines), lowercase.
 std::wstring FindSha256(const std::string& sums, const std::wstring& fileName);
 bool IsTrustedDownloadHost(const std::wstring& host);
+bool MayInstallUpdate(const std::wstring& version, const std::wstring& requested, bool check, bool automatic);
+std::wstring RestartUpdateStatus(const std::wstring& status, const std::wstring& from, const std::wstring& to,
+                                 const std::wstring& current, bool checked);
 // How a check ends: available, upToDate, unusable (a release without a usable installer),
 // failed (manual check, no answer), or - for a scheduled one that failed - the status it
 // started from (idle instead of checking).
@@ -53,6 +57,7 @@ public:
     std::wstring Status();
     Release Available();             // version empty if none
     std::wstring InstallerPath();    // after kInstallerReady
+    void ReleaseInstaller(bool deferred);
     bool ShouldNotify();             // a newly found version nobody was told about yet (true once)
     std::wstring UpdatedFrom();      // set once after an update: the version before it
     void SetInstalling();            // the installer was started
@@ -70,7 +75,7 @@ private:
     UINT msg_ = 0;
     std::thread thread_;
     HANDLE wake_ = nullptr;
-    volatile bool stop_ = false;
+    std::atomic<bool> stop_{false};
     volatile LONG wantCheck_ = 0;    // 1 scheduled, 2 manual
     volatile LONG wantDownload_ = 0;
 
@@ -78,6 +83,7 @@ private:
     std::wstring status_ = L"idle";
     Release available_;
     std::wstring installerPath_;
+    HANDLE verifiedFile_ = INVALID_HANDLE_VALUE;   // deny changes from verification through launch
     std::wstring lastCheck_;         // ISO 8601 UTC
     ULONGLONG lastCheckFiletime_ = 0;
     std::wstring notifiedVersion_;

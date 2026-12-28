@@ -179,7 +179,7 @@ public partial class GeneralPage : UserControl
         {
             File.WriteAllText(dialog.FileName, store.Export());
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             Say(Loc.F("settings.general.transfer.failed", ex.Message), MessageBoxImage.Warning);
         }
@@ -193,12 +193,17 @@ public partial class GeneralPage : UserControl
         try
         {
             // A settings file is a few kilobytes: anything big is something else.
-            if (new FileInfo(dialog.FileName).Length > 4 << 20 || !store.Import(File.ReadAllText(dialog.FileName)))
+            if (new FileInfo(dialog.FileName).Length > SettingsDocument.MaxBytes ||
+                SettingsDocument.Read(dialog.FileName) is not { } imported || !store.Import(imported.ToJsonString()))
             {
                 Say(Loc.T("settings.general.transfer.notSettings"), MessageBoxImage.Warning);
                 return;
             }
             Say(Loc.T("settings.general.transfer.imported"), MessageBoxImage.Information);
+        }
+        catch (InvalidDataException)
+        {
+            Say(Loc.T("settings.general.transfer.notSettings"), MessageBoxImage.Warning);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -218,7 +223,7 @@ public partial class GeneralPage : UserControl
         {
             store.RestoreDefaults();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             Say(Loc.F("settings.general.transfer.failed", ex.Message), MessageBoxImage.Warning);
         }

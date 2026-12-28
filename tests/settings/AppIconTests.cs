@@ -15,6 +15,48 @@ internal static class AppIconTests
 {
     public static void RunAll(Action<string, Action> run, Action<bool, string> check, string temp)
     {
+        run("ShortcutJournal", () =>
+        {
+            string path = Path.Combine(temp, "shortcut.lnk");
+            string journal = Path.Combine(temp, "shortcuts.json");
+            string exe = Path.GetFileName(Environment.ProcessPath!);
+            string icon = AppIconStore.AppIconPath(exe);
+            string original = Path.Combine(temp, "custom icon.dll") + ",17";
+            ShellLink.CreateFixture(path, original);
+            string Current()
+            {
+                using var link = ShellLink.Open(path);
+                return link.IconLocation;
+            }
+            int Assign() => AppIconStore.SetShortcuts(exe, icon, journal, [path]);
+            File.WriteAllText(journal, "{");
+            try { Assign(); check(false, "bad journal must abort"); }
+            catch (InvalidDataException) { }
+            check(Current() == original && File.ReadAllText(journal) == "{", "both originals survive a bad journal");
+            File.WriteAllText(journal, "{}");
+            using (File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { Assign(); check(false, "failed journal update must abort"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                check(Current() == original, "shortcut still intact when journal replacement is refused");
+            }
+            check(Assign() == 1 && Assign() == 0, "only the first assignment changes the shortcut");
+            check(AppIconStore.LoadBackups(journal)[path.ToUpperInvariant()] == original, "original path and index saved");
+            AppIconStore.RestoreShortcuts(exe, journal, [path]);
+            check(Current() == original && AppIconStore.LoadBackups(journal).Count == 0, "exact shortcut restoration");
+            Assign();
+            string manual = Path.Combine(temp, "manual.ico") + ",0";
+            using (var link = ShellLink.Open(path, write: true))
+            {
+                link.IconLocation = manual;
+                link.Save();
+            }
+            AppIconStore.RestoreShortcuts(exe, journal, [path]);
+            check(Current() == manual, "a later manual choice wins");
+            Assign();
+            AppIconStore.RestoreShortcuts(exe, journal, [path]);
+            check(Current() == manual, "the newer manual choice becomes the new original");
+        });
         run("IconNamesAreCleaned", () =>
         {
             (string, string)[] cases =

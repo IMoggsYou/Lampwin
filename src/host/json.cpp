@@ -5,6 +5,9 @@
 #include <wchar.h>
 #include <wctype.h>
 #include <stdlib.h>
+#include <cmath>
+#include <climits>
+#include <unordered_set>
 
 namespace json {
 
@@ -15,7 +18,7 @@ struct Parser {
     const wchar_t* end;
 
     void SkipWs() {
-        while (p < end && iswspace(*p)) ++p;
+        while (p < end && (*p == L' ' || *p == L'\r' || *p == L'\n' || *p == L'\t')) ++p;
     }
 
     bool Literal(const wchar_t* word) {
@@ -31,6 +34,7 @@ struct Parser {
         out->clear();
         while (p < end && *p != L'"') {
             wchar_t c = *p++;
+            if (c < 0x20) return false;
             if (c != L'\\') {
                 out->push_back(c);
                 continue;
@@ -48,6 +52,7 @@ struct Parser {
                 case L't': out->push_back(L'\t'); break;
                 case L'u': {
                     if (end - p < 4) return false;
+                    for (int i = 0; i < 4; ++i) if (!iswxdigit(p[i])) return false;
                     wchar_t hex[5] = {p[0], p[1], p[2], p[3], 0};
                     out->push_back((wchar_t)wcstoul(hex, nullptr, 16));
                     p += 4;
@@ -58,6 +63,12 @@ struct Parser {
         }
         if (p >= end) return false;
         ++p;
+        for (size_t i = 0; i < out->size(); ++i) {
+            wchar_t c = (*out)[i];
+            if (c >= 0xD800 && c <= 0xDBFF) {
+                if (++i == out->size() || (*out)[i] < 0xDC00 || (*out)[i] > 0xDFFF) return false;
+            } else if (c >= 0xDC00 && c <= 0xDFFF) return false;
+        }
         return true;
     }
 
@@ -66,6 +77,7 @@ struct Parser {
         SkipWs();
         if (p >= end) return false;
         wchar_t c = *p;
+        if (depth == 32 && (c == L'{' || c == L'[')) return false;
         if (c == L'{') {
             ++p;
             v->type = Value::Object;
@@ -74,10 +86,11 @@ struct Parser {
                 ++p;
                 return true;
             }
+            std::unordered_set<std::wstring> keys;
             for (;;) {
                 SkipWs();
                 std::wstring key;
-                if (!ParseString(&key)) return false;
+                if (!ParseString(&key) || !keys.insert(key).second) return false;
                 SkipWs();
                 if (p >= end || *p != L':') return false;
                 ++p;
@@ -139,14 +152,28 @@ struct Parser {
             return true;
         }
         wchar_t* stop = nullptr;
-        std::wstring num;
-        while (p < end && (iswdigit(*p) || *p == L'-' || *p == L'+' || *p == L'.' || *p == L'e' || *p == L'E')) {
-            num.push_back(*p++);
+        const wchar_t* start = p;
+        auto digits = [this] {
+            const wchar_t* first = p;
+            while (p < end && *p >= L'0' && *p <= L'9') ++p;
+            return p > first;
+        };
+        if (*p == L'-') ++p;
+        if (p < end && *p == L'0') ++p;
+        else if (!digits()) return false;
+        if (p < end && *p == L'.') {
+            ++p;
+            if (!digits()) return false;
         }
-        if (num.empty()) return false;
+        if (p < end && (*p == L'e' || *p == L'E')) {
+            ++p;
+            if (p < end && (*p == L'-' || *p == L'+')) ++p;
+            if (!digits()) return false;
+        }
+        std::wstring num(start, p);
         v->type = Value::Number;
         v->number = wcstod(num.c_str(), &stop);
-        return stop && *stop == 0;
+        return stop && *stop == 0 && std::isfinite(v->number);
     }
 };
 
@@ -166,7 +193,7 @@ bool Value::GetBool(const wchar_t* key, bool fallback) const {
 
 int Value::GetInt(const wchar_t* key, int fallback) const {
     const Value* v = Get(key);
-    return (v && v->type == Number) ? (int)v->number : fallback;
+    return (v && v->type == Number && v->number >= INT_MIN && v->number <= INT_MAX) ? (int)v->number : fallback;
 }
 
 std::vector<std::wstring> Value::GetStrings(const wchar_t* key, const std::vector<std::wstring>& fallback) const {
@@ -237,7 +264,8 @@ std::wstring Serialize(const Value& v, int indent) {
         case Value::Bool: return v.boolean ? L"true" : L"false";
         case Value::Number: {
             wchar_t buf[32];
-            if (v.number == (double)(long long)v.number) swprintf(buf, 32, L"%lld", (long long)v.number);
+            if (v.number >= -0x1p63 && v.number < 0x1p63 && std::trunc(v.number) == v.number)
+                swprintf(buf, 32, L"%lld", (long long)v.number);
             else swprintf(buf, 32, L"%.17g", v.number);
             return buf;
         }

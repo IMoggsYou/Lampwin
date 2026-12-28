@@ -281,7 +281,7 @@ struct GenieTeardown {
     LONG_PTR originalExStyle;
     BOOL hiddenByCloak;
     BOOL deferredMinimize;
-    BOOL requestedUnhide;
+    HWND revealedTray;
     HWND hNextApp;
     int durationMs;
     int unhideDurationMs;
@@ -328,7 +328,7 @@ DWORD WINAPI GenieTeardownThread(LPVOID param) {
     // window after our first frame and deferred the real minimize to us, so the
     // revealed taskbar did not slide away mid-animation.
     if (d->deferredMinimize) {
-        if (d->requestedUnhide && d->unhideDurationMs > d->durationMs) {
+        if (d->revealedTray && d->unhideDurationMs > d->durationMs) {
             int remaining = d->unhideDurationMs - d->durationMs;
             while (remaining > 0 && !g_unloading.load(std::memory_order_relaxed)) {
                 int chunk = remaining < 20 ? remaining : 20;
@@ -346,13 +346,14 @@ DWORD WINAPI GenieTeardownThread(LPVOID param) {
             MacGenieSetCloak(d->hRealWnd, FALSE);
             MacGenieSetDwmTransitions(d->hRealWnd, TRUE);
         }
-        // Shift focus so the taskbar slides back down natively.
-        if (d->requestedUnhide && !g_unloading.load(std::memory_order_relaxed)) {
-            if (d->hNextApp && IsWindow(d->hNextApp) && IsWindowVisible(d->hNextApp)) {
-                SetForegroundWindow(d->hNextApp);
-            } else {
-                SetForegroundWindow(FindWindowW(L"Progman", nullptr));
-            }
+        // Only hand focus back if the very taskbar we revealed still owns it.
+        // A click in another application during the animation always wins.
+        if (d->revealedTray && !g_unloading.load(std::memory_order_relaxed) && d->hNextApp &&
+            IsWindowVisible(d->hNextApp) && !RealIsIconic(d->hNextApp)) {
+            using Foreground = HWND (WINAPI*)();
+            static const auto current = (Foreground)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                                                                          "GetForegroundWindow");
+            if (current && current() == d->revealedTray) SetForegroundWindow(d->hNextApp);
         }
     }
 
@@ -374,7 +375,7 @@ DWORD WINAPI GenieTeardownThread(LPVOID param) {
 // the real minimize at the end.
 bool StartMacGenieAnim(HWND hWnd, BOOL rising, LONG_PTR originalExStyle,
                        BOOL cloakHidden = FALSE, BOOL deferredMinimize = FALSE,
-                       BOOL requestedUnhide = FALSE, HWND hNextApp = nullptr) {
+                       HWND revealedTray = nullptr, HWND hNextApp = nullptr) {
     auto bail = [&]() -> bool {
         if (rising) MacGenieUndoRisingHide(hWnd, originalExStyle, cloakHidden);
         else MacGenieSetDwmTransitions(hWnd, TRUE);
@@ -485,7 +486,7 @@ bool StartMacGenieAnim(HWND hWnd, BOOL rising, LONG_PTR originalExStyle,
     // The worker is created up front (suspended), so once the host has accepted the
     // request there is always someone to finish it.
     GenieTeardown* td = new (std::nothrow) GenieTeardown{hWnd, rising, originalExStyle, cloakHidden,
-                                                         deferredMinimize, requestedUnhide, hNextApp,
+                                                         deferredMinimize, revealedTray, hNextApp,
                                                          durationMs, UnhideDurationMs(), hDone, hRevealed, token, 0};
     HANDLE hWorker = nullptr;
     if (!td || !SpawnWorker(GenieTeardownThread, td, true, &hWorker)) {
@@ -582,8 +583,8 @@ bool MacGenieTryCloseAnim(HWND hWnd) {
     return StartMacGenieAnim(hWnd, FALSE, GetWindowLongPtrW(hWnd, GWL_EXSTYLE));
 }
 
-// After an animated hide: the next show of the window opens with the open effect again
-// (programs that close to the tray and come back).
+// A confirmed hide completes the visible lifetime, even with a system close
+// effect or when the host declines the request. An unsuccessful hide does not.
 void MacGenieForgetShown(HWND hWnd) {
     Locked l;
     g_LaunchSeen.erase(hWnd);
@@ -765,9 +766,9 @@ __attribute__((noinline)) BOOL WINAPI ShowWindowSlow(HWND hWnd, int nCmdShow) {
     }
 
     if (nCmdShow == SW_HIDE) {
-        bool animated = MacGenieTryCloseAnim(hWnd);
+        MacGenieTryCloseAnim(hWnd);
         BOOL res = ShowWindow_Original(hWnd, nCmdShow);
-        if (animated) MacGenieForgetShown(hWnd);
+        if (res && !(GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_VISIBLE)) MacGenieForgetShown(hWnd);
         return res;
     }
 
@@ -817,7 +818,7 @@ __attribute__((noinline)) LRESULT WINAPI DefWindowProcSlow(HWND hWnd, UINT Msg, 
             ReleaseCrossThreadSender();
             // Auto-hide taskbar? Reveal it and defer the real minimize until the
             // animation finishes, so it doesn't slide away mid-genie.
-            BOOL requestedUnhide = FALSE;
+            HWND revealedTray = nullptr;
             HWND hNext = nullptr;
             if (UnhideEnabled()) {
                 HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr);
@@ -833,7 +834,6 @@ __attribute__((noinline)) LRESULT WINAPI DefWindowProcSlow(HWND hWnd, UINT Msg, 
                 }
                 if (hTray) {
                     if (TaskbarState(hTray) & ABS_AUTOHIDE) {
-                        requestedUnhide = TRUE;
                         HWND hwndIter = GetWindow(hWnd, GW_HWNDNEXT);
                         while (hwndIter) {
                             if (IsWindowVisible(hwndIter) && !RealIsIconic(hwndIter) &&
@@ -848,15 +848,15 @@ __attribute__((noinline)) LRESULT WINAPI DefWindowProcSlow(HWND hWnd, UINT Msg, 
                             }
                             hwndIter = GetWindow(hwndIter, GW_HWNDNEXT);
                         }
-                        SetForegroundWindow(hTray);
+                        if (SetForegroundWindow(hTray)) revealedTray = hTray;
                     }
                 }
             }
 
             MacGenieSetDwmTransitions(hWnd, FALSE);
-            if (requestedUnhide) {
+            if (revealedTray) {
                 bool ok = StartMacGenieAnim(hWnd, FALSE, GetWindowLongPtrW(hWnd, GWL_EXSTYLE),
-                                            FALSE, TRUE, TRUE, hNext);
+                                            FALSE, TRUE, revealedTray, hNext);
                 if (ok) {
                     // First frame is up: hide the real window flash-free; the worker
                     // minimizes it at the end.
@@ -976,9 +976,9 @@ __attribute__((noinline)) BOOL WINAPI SetWindowPosSlow(HWND hWnd, HWND hWndInser
                                                 int cx, int cy, UINT uFlags) {
     HookScope scope;
     if (uFlags & SWP_HIDEWINDOW) {
-        bool animated = MacGenieTryCloseAnim(hWnd);
+        MacGenieTryCloseAnim(hWnd);
         BOOL res = SetWindowPos_Original(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
-        if (animated) MacGenieForgetShown(hWnd);
+        if (res && !(GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_VISIBLE)) MacGenieForgetShown(hWnd);
         return res;
     }
     SourceScope src(MW_SRC_LAUNCH);
@@ -995,7 +995,7 @@ __attribute__((noinline)) BOOL WINAPI SetWindowPosSlow(HWND hWnd, HWND hWndInser
 // Hot: most SetWindowPos calls are moves / resizes / z-order changes.
 BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags) {
     if (!(uFlags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) || !EffectsActiveHere() ||
-        !((uFlags & SWP_SHOWWINDOW) ? LaunchEnabled() : CloseEnabled())) {
+        !(LaunchEnabled() || ((uFlags & SWP_HIDEWINDOW) && CloseEnabled()))) {
         MW_MUSTTAIL return SetWindowPos_Original(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
     }
     MW_MUSTTAIL return SetWindowPosSlow(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);

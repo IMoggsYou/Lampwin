@@ -65,10 +65,8 @@ struct SharedSettings {
     // Windows' "Animation effects" are off and the user wants MacWin to follow them: no
     // window animations at all. Was reserved: older DLLs see 0, still ask, and the host says no.
     int32_t reduceMotion;
-    // Window corners drawn by Windows (DWM: anti-aliased, 8 px, in every program, also the
-    // windows Windows leaves square) instead of MacWin's region of cornerRadius /
-    // cornerSmoothing; the host always sets it now. Was reserved: older DLLs see 0 and cut
-    // windows as before.
+    // Prefer DWM's anti-aliased 8 px circle. With a custom radius or smoothing the DLL
+    // may use a region on compatible windows. Other windows stay with DWM.
     int32_t smoothCorners;
     // No 1 px border around windows: DWM's is turned off, a cut window's shade draws no
     // edge. Was reserved: older DLLs see 0 and leave the borders.

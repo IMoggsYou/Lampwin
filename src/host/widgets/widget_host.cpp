@@ -49,13 +49,6 @@ const UINT kSystemEveryMs = 2000;
 // GUID_CONSOLE_DISPLAY_STATE (winnt.h), here to need no extra import library.
 const GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
-struct Update {
-    Config config;
-    Texts texts;
-    std::wstring locale;
-    bool rtl = false;
-};
-
 struct Monitor {
     std::wstring name;
     RECT work;
@@ -316,6 +309,7 @@ public:
     bool Create();
     void Run();
     HWND Control() const { return control_; }
+    void ApplyUpdate(Update* u);
 
 private:
     static LRESULT CALLBACK ControlProc(HWND, UINT, WPARAM, LPARAM);
@@ -323,7 +317,6 @@ private:
     LRESULT OnControl(UINT msg, WPARAM wp, LPARAM lp);
     LRESULT OnCard(HWND hwnd, Widget* w, UINT msg, WPARAM wp, LPARAM lp);
 
-    void ApplyUpdate(Update* u);
     std::vector<Monitor> Monitors() const;
     const Monitor* Find(const std::vector<Monitor>& monitors, const std::wstring& name) const;
     float UnitFor(const Monitor& m) const { return (float)FitUnit(m.work, m.scale * config_.scale / 100.0); }
@@ -400,7 +393,8 @@ private:
     UINT weatherRequest_ = 0;
     std::wstring fetchKey_;
     std::thread fetch_;
-    HttpCancel cancel_;
+    std::unique_ptr<HttpCancel> cancel_;
+    bool fetchPending_ = false;
     // The last place Windows located, and what the settings window was told about it.
     bool known_ = false;
     double knownLatitude_ = 0, knownLongitude_ = 0;
@@ -431,9 +425,17 @@ private:
 
 Host::~Host() {
     t_host = nullptr;
-    cancel_.Cancel();
+    if (cancel_) cancel_->Cancel();
     if (fetch_.joinable()) fetch_.join();
     media_.Stop();
+    // Both producers have stopped. Drain even after a failed wait or an early
+    // exit, including results posted between WM_QUIT and the final join.
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, WM_APP_UPDATE, WM_APP_MEDIA, PM_REMOVE)) {
+        if (msg.message == WM_APP_UPDATE) delete (Update*)msg.lParam;
+        if (msg.message == WM_APP_WEATHER) delete (WeatherResult*)msg.lParam;
+        if (msg.message == WM_APP_MEDIA) delete (MediaInfo*)msg.lParam;
+    }
     for (auto& w : widgets_) DestroyWindows(w.get());
     if (dropTarget_) DestroyWindow(dropTarget_);
     if (displayNotify_) UnregisterPowerSettingNotification(displayNotify_);
@@ -478,9 +480,10 @@ bool Host::Create() {
     displayNotify_ = RegisterPowerSettingNotification(control_, &kDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
     // Light / dark mode: the registry value itself is watched, broadcasts don't always come.
     themeEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!themeEvent_) Log(L"widgets: no theme event (%lu), using broadcasts", GetLastError());
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
                       KEY_NOTIFY | KEY_QUERY_VALUE, &themeKey_) == ERROR_SUCCESS) {
-        RegNotifyChangeKeyValue(themeKey_, FALSE, REG_NOTIFY_CHANGE_LAST_SET, themeEvent_, TRUE);
+        if (themeEvent_) RegNotifyChangeKeyValue(themeKey_, FALSE, REG_NOTIFY_CHANGE_LAST_SET, themeEvent_, TRUE);
     }
     dark_ = AppsUseDarkTheme();
     return true;
@@ -488,8 +491,12 @@ bool Host::Create() {
 
 void Host::Run() {
     for (;;) {
-        DWORD r = MsgWaitForMultipleObjectsEx(1, &themeEvent_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (r == WAIT_OBJECT_0) {
+        DWORD r = MsgWaitForMultipleObjectsEx(themeEvent_ ? 1 : 0, &themeEvent_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (r == WAIT_FAILED) {
+            Log(L"widgets: message wait failed (%lu)", GetLastError());
+            return;
+        }
+        if (themeEvent_ && r == WAIT_OBJECT_0) {
             if (themeKey_) RegNotifyChangeKeyValue(themeKey_, FALSE, REG_NOTIFY_CHANGE_LAST_SET, themeEvent_, TRUE);
             bool dark = AppsUseDarkTheme();
             if (dark != dark_) {
@@ -499,15 +506,7 @@ void Host::Run() {
         }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) {
-                // Updates that came too late.
-                while (PeekMessageW(&msg, control_, WM_APP_UPDATE, WM_APP_MEDIA, PM_REMOVE)) {
-                    if (msg.message == WM_APP_UPDATE) delete (Update*)msg.lParam;
-                    else if (msg.message == WM_APP_WEATHER) delete (WeatherResult*)msg.lParam;
-                    else delete (MediaInfo*)msg.lParam;
-                }
-                return;
-            }
+            if (msg.message == WM_QUIT) return;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -1037,12 +1036,16 @@ void Host::Suspend(bool locked, bool displayOff) {
 void Host::WeatherChanged() {
     if (!HasKind(Kind::Weather) || (!config_.autoPlace && !config_.place.valid)) {
         KillTimer(control_, kWeatherTimer);
+        if (cancel_) cancel_->Cancel();
+        fetchPending_ = false;
         weatherKey_.clear();
         weatherState_ = WeatherState::NoPlace;
         return;
     }
     std::wstring key = WeatherKey(config_);
     if (key == weatherKey_) return;
+    if (cancel_) cancel_->Cancel();
+    fetchPending_ = false;
     weatherKey_ = key;
     forecast_ = Forecast();
     weatherState_ = WeatherState::Loading;
@@ -1073,7 +1076,11 @@ void Host::WeatherChanged() {
 
 void Host::FetchWeather() {
     KillTimer(control_, kWeatherTimer);
-    if (weatherKey_.empty() || fetch_.joinable()) return;   // nothing to fetch, or already on the way
+    if (weatherKey_.empty()) return;
+    if (fetch_.joinable()) {
+        fetchPending_ = cancel_->Cancelled();
+        return;
+    }
     WeatherRequest r;
     r.id = ++weatherRequest_;
     r.automatic = config_.autoPlace;
@@ -1086,7 +1093,8 @@ void Host::FetchWeather() {
     r.knownName = knownName_;
     fetchKey_ = weatherKey_;
     HWND target = control_;
-    HttpCancel* cancel = &cancel_;
+    cancel_ = std::make_unique<HttpCancel>();
+    HttpCancel* cancel = cancel_.get();
     fetch_ = std::thread([r, target, cancel] {
         WeatherResult* result = FetchWeatherFor(r, cancel);
         if (!PostMessageW(target, WM_APP_WEATHER, 0, (LPARAM)result)) delete result;
@@ -1096,9 +1104,14 @@ void Host::FetchWeather() {
 void Host::OnWeather(WeatherResult* result) {
     std::unique_ptr<WeatherResult> owned(result);
     if (fetch_.joinable()) fetch_.join();
-    if (result->id != weatherRequest_) return;
-    if (fetchKey_ != weatherKey_) {
-        FetchWeather();   // the place changed while this one was on the way
+    const bool stale = cancel_->Cancelled() || fetchKey_ != weatherKey_ || result->id != weatherRequest_;
+    cancel_.reset();
+    if (stale) {
+        // A newly selected place may already have a fresh cached forecast and its own timer.
+        if (fetchPending_) {
+            fetchPending_ = false;
+            FetchWeather();
+        }
         return;
     }
     if (result->located) {
@@ -1524,6 +1537,9 @@ LRESULT Host::OnControl(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     switch (msg) {
+        case kWorkerStop:
+            PostQuitMessage(0);
+            return 0;
         case WM_APP_UPDATE:
             ApplyUpdate((Update*)lp);
             return 0;
@@ -1558,6 +1574,10 @@ LRESULT Host::OnControl(UINT msg, WPARAM wp, LPARAM lp) {
             SetTimer(control_, kLayoutTimer, 300, nullptr);
             return 0;
         case WM_SETTINGCHANGE:
+            if (bool dark = AppsUseDarkTheme(); dark != dark_) {
+                dark_ = dark;
+                RenderAll(true);
+            }
             // The taskbar moved or changed size; the time or date format changed.
             if (wp == SPI_SETWORKAREA) SetTimer(control_, kLayoutTimer, 300, nullptr);
             else if (lp && wcscmp((const wchar_t*)lp, L"intl") == 0) RenderAll();
@@ -1673,56 +1693,23 @@ LRESULT Host::OnCard(HWND hwnd, Widget* w, UINT msg, WPARAM wp, LPARAM lp) {
 // ---------------------------------------------------------------------------
 
 void WidgetHost::Init(HWND notify, UINT msg) {
-    notify_ = notify;
-    msg_ = msg;
+    worker_.Init(notify, msg, WM_APP_UPDATE, [](HWND owner, UINT message, std::unique_ptr<Update> initial) {
+        Host host(owner, message);
+        if (!host.Create()) {
+            Log(L"widgets: could not start");
+            return;
+        }
+        if (!PostMessageW(owner, message, kWorkerReady, (LPARAM)host.Control())) return;
+        host.ApplyUpdate(initial.release());
+        Log(L"widgets: started");
+        host.Run();
+        Log(L"widgets: stopped");
+    });
 }
 
 void WidgetHost::Apply(const Config& config, const Texts& texts, const std::wstring& locale, bool rtl) {
-    bool wanted = config.show && !config.items.empty();
-    if (!wanted) {
-        Stop();
-        return;
-    }
-    if (!control_ && !Start()) return;
-    auto* u = new Update{config, texts, locale, rtl};
-    if (!PostMessageW(control_, WM_APP_UPDATE, 0, (LPARAM)u)) delete u;
-}
-
-bool WidgetHost::Start() {
-    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!ready) return false;
-    HWND control = nullptr;
-    HWND notify = notify_;
-    UINT msg = msg_;
-    thread_ = std::thread([notify, msg, ready, &control] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        {
-            Host host(notify, msg);
-            bool ok = host.Create();
-            control = ok ? host.Control() : nullptr;
-            SetEvent(ready);
-            if (ok) host.Run();
-        }
-        CoUninitialize();
-    });
-    WaitForSingleObject(ready, INFINITE);
-    CloseHandle(ready);
-    control_ = control;
-    if (!control_) {
-        thread_.join();
-        Log(L"widgets: could not start");
-        return false;
-    }
-    Log(L"widgets: started");
-    return true;
-}
-
-void WidgetHost::Stop() {
-    if (!thread_.joinable()) return;
-    if (control_) PostMessageW(control_, WM_CLOSE, 0, 0);
-    thread_.join();
-    control_ = nullptr;
-    Log(L"widgets: stopped");
+    if (config.show && !config.items.empty()) worker_.Apply({config, texts, locale, rtl});
+    else worker_.Stop();
 }
 
 }  // namespace widgets

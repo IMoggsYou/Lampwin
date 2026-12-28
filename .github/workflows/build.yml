@@ -23,6 +23,7 @@ concurrency:
 env:
   # The same toolchain the project is developed with (scoop: mingw-mstorsjo-llvm-ucrt).
   LLVM_MINGW: llvm-mingw-20261006-ucrt-x86_64
+  LLVM_SHA256: 317492c456aa27ee607a5919f1d2d38dcdc1112516a24d0bf4b00d078f52d17a
 
 jobs:
   build:
@@ -49,14 +50,20 @@ jobs:
       - name: .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 10.0.405
+
+      - name: Select the installed SDK
+        shell: pwsh
+        run: |
+          dotnet new globaljson --sdk-version 10.0.405 --roll-forward disable
+          if ((dotnet --version) -ne '10.0.405') { throw 'Unexpected .NET SDK' }
 
       - name: Cache llvm-mingw
         id: llvm-cache
         uses: actions/cache@v4
         with:
           path: C:\llvm-mingw
-          key: ${{ env.LLVM_MINGW }}
+          key: ${{ env.LLVM_MINGW }}-${{ env.LLVM_SHA256 }}
 
       - name: Download llvm-mingw
         if: steps.llvm-cache.outputs.cache-hit != 'true'
@@ -64,6 +71,9 @@ jobs:
         run: |
           $zip = "$env:RUNNER_TEMP\llvm-mingw.zip"
           Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/$env:LLVM_MINGW.zip" -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:LLVM_SHA256) {
+            throw 'Unexpected llvm-mingw archive digest'
+          }
           Expand-Archive $zip -DestinationPath C:\
           Rename-Item "C:\$env:LLVM_MINGW" C:\llvm-mingw
 
@@ -71,7 +81,11 @@ jobs:
         shell: pwsh
         run: |
           "C:\llvm-mingw\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          python -m pip install --disable-pip-version-check --quiet ninja
+          python -m pip install --disable-pip-version-check --quiet --require-hashes --only-binary=:all: -r tools/ci/requirements.txt
+          $ninjaDir = python -c "import ninja; print(ninja.BIN_DIR)"
+          if ($LASTEXITCODE -ne 0) { throw 'Ninja is unavailable' }
+          $ninjaDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $ninjaDir 'ninja.exe') --version
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --yes --no-progress
           }
@@ -87,23 +101,17 @@ jobs:
       # Pictures of every settings page, widget and island view, to look at in a pull request (Lampwin
       # isn't running here: the settings window, the widgets and the island draw sample data).
       - name: Snapshots (settings window, widgets, island)
-        continue-on-error: true
         timeout-minutes: 6
         shell: pwsh
-        run: |
-          $bin = "build/x64/bin"
-          Start-Process "$bin/MacWin.Settings.exe" -ArgumentList '--snapshot', 'build/snapshots/settings-en', '--lang', 'en' -Wait
-          Start-Process "$bin/MacWin.Settings.exe" -ArgumentList '--snapshot', 'build/snapshots/settings-pl', '--lang', 'pl', '--theme', 'dark' -Wait
-          Start-Process "$bin/MacWin.exe" -ArgumentList '--widget-snapshot', 'build/snapshots/widgets-light', '--lang', 'en' -Wait
-          Start-Process "$bin/MacWin.exe" -ArgumentList '--widget-snapshot', 'build/snapshots/widgets-dark', '--lang', 'pl', '--theme', 'dark' -Wait
-          Start-Process "$bin/MacWin.exe" -ArgumentList '--island-snapshot', 'build/snapshots/island', '--lang', 'en' -Wait
+        run: ./tools/check-snapshots.ps1
 
       - name: Upload snapshots
+        if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
           name: snapshots
           path: build/snapshots
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 14
 
       - name: Installer (builds the x86 part too)

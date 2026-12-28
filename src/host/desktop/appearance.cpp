@@ -63,8 +63,8 @@ bool DwordEquals(const wchar_t* name, DWORD want) {
 }
 
 // On a worker thread: these can wait on other programs (the broadcast tells every window).
-void SwitchWindows(bool day, AppearanceSettings s) {
-    if (s.darkMode) {
+void SwitchWindows(bool day, const AppearanceSettings& s, const std::atomic<bool>& superseded) {
+    if (s.darkMode && !superseded) {
         const DWORD light = day ? 1 : 0;
         if (!DwordEquals(L"AppsUseLightTheme", light) || !DwordEquals(L"SystemUsesLightTheme", light)) {
             LSTATUS a = RegSetKeyValueW(HKEY_CURRENT_USER, kPersonalize, L"AppsUseLightTheme", REG_DWORD, &light,
@@ -78,7 +78,7 @@ void SwitchWindows(bool day, AppearanceSettings s) {
         }
     }
     const std::wstring& wallpaper = day ? s.dayWallpaper : s.nightWallpaper;
-    if (s.wallpaper && !wallpaper.empty()) {
+    if (s.wallpaper && !wallpaper.empty() && !superseded) {
         wchar_t current[MAX_PATH] = {};
         SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, current, 0);
         if (_wcsicmp(current, wallpaper.c_str()) == 0) return;
@@ -86,6 +86,7 @@ void SwitchWindows(bool day, AppearanceSettings s) {
             Log(L"appearance: wallpaper %ls is gone", wallpaper.c_str());
             return;
         }
+        if (superseded) return;
         if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)wallpaper.c_str(),
                                    SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE)) {
             Log(L"appearance: wallpaper not set: %lu", GetLastError());
@@ -103,9 +104,17 @@ void Appearance::Init(HWND hwnd, UINT_PTR timer, UINT located) {
     located_ = located;
 }
 
-void Appearance::Stop() {
+void Appearance::CancelChanges() {
+    stopping_ = true;
+    pending_ = false;
+    superseded_ = true;
     KillTimer(hwnd_, timer_);
     cancel_.Cancel();
+}
+
+void Appearance::Stop() {
+    CancelChanges();
+    if (switcher_.joinable()) switcher_.join();
     if (locator_.joinable()) locator_.join();
 }
 
@@ -168,6 +177,7 @@ void Appearance::Locate() {
 
 void Appearance::OnLocated(LPARAM lp) {
     std::unique_ptr<LocatedPlace> place((LocatedPlace*)lp);
+    if (stopping_ || !place) return;
     if (!place->found) {
         Log(L"appearance: Windows doesn't say where this PC is; using the times of day");
         return;
@@ -182,8 +192,11 @@ void Appearance::OnLocated(LPARAM lp) {
 // Works out whether it is day or night now and when that changes next; sets Windows to it
 // when it changed (or always, with `force`), and the timer to the next change.
 void Appearance::Evaluate(bool force) {
+    if (stopping_) return;
     KillTimer(hwnd_, timer_);
     if (!settings_.Any()) {
+        superseded_ = true;
+        pending_ = false;
         applied_ = -1;
         return;
     }
@@ -238,5 +251,31 @@ void Appearance::Evaluate(bool force) {
 
     if (!force && isDay == applied_) return;
     applied_ = isDay;
-    std::thread(SwitchWindows, isDay == 1, settings_).detach();
+    // Broadcasts may synchronously enter the host's WndProc. Keep pumping its messages
+    // until the worker has finished, and keep only the latest replacement schedule.
+    superseded_ = true;
+    pending_ = true;
+    if (!Busy()) StartSwitch();
+}
+
+void Appearance::StartSwitch() {
+    pending_ = false;
+    switchDone_ = false;
+    superseded_ = false;
+    try {
+        switcher_ = std::thread([this, day = applied_ == 1, settings = settings_] {
+            SwitchWindows(day, settings, superseded_);
+            switchDone_ = true;
+            PostMessageW(hwnd_, located_, 1, 0);
+        });
+    } catch (const std::system_error&) {
+        applied_ = -1;
+        Log(L"appearance: could not start worker");
+    }
+}
+
+void Appearance::OnSwitched() {
+    if (!Busy() || !switchDone_) return;
+    switcher_.join();
+    if (pending_) StartSwitch();
 }

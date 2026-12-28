@@ -261,106 +261,133 @@ public static class AppIconStore
         return exe.EndsWith(".exe", StringComparison.Ordinal) ? exe : null;
     }
 
-    private static Dictionary<string, string> LoadBackups()
+    private static readonly object ShortcutLock = new();
+
+    internal static Dictionary<string, string> LoadBackups(string path)
     {
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(ShortcutsFile))
-                   ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var entries = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path),
+                new JsonSerializerOptions { AllowDuplicateProperties = false });
+            if (entries is null || entries.Any(e => string.IsNullOrWhiteSpace(e.Key) || e.Value is null))
+                throw new InvalidDataException("Invalid shortcut backup");
+            return new Dictionary<string, string>(entries, StringComparer.OrdinalIgnoreCase);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (FileNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
+        catch (DirectoryNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
-            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            throw new InvalidDataException("Invalid shortcut backup", ex);
         }
     }
 
-    private static void SaveBackups(Dictionary<string, string> backups)
+    private static void SaveBackups(string path, Dictionary<string, string> backups)
     {
-        Directory.CreateDirectory(Root);
-        File.WriteAllText(ShortcutsFile + ".tmp", JsonSerializer.Serialize(backups, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(ShortcutsFile + ".tmp", ShortcutsFile, overwrite: true);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, backups, new JsonSerializerOptions { WriteIndented = true });
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally { File.Delete(tmp); }
     }
 
-    /// <summary>Every shortcut of the program shows `icoPath`; each one's own icon is kept
-    /// (once: a second change doesn't overwrite the original). Returns how many changed.</summary>
+    /// <summary>Persist each original before touching the shortcut. If a link is changed by
+    /// its owner between assignments, the owner's new icon becomes the one to restore.</summary>
     public static int SetShortcuts(string exe, string icoPath)
     {
-        var backups = LoadBackups();
+        lock (ShortcutLock)
+            return SetShortcuts(exe, icoPath, ShortcutsFile, Shortcuts(ShortcutFolders()));
+    }
+
+    internal static int SetShortcuts(string exe, string icoPath, string path, IEnumerable<string> shortcuts)
+    {
+        var backups = LoadBackups(path);
+        string wanted = icoPath + ",0";
         int changed = 0;
-        foreach (string lnk in Shortcuts(ShortcutFolders()))
+        foreach (string lnk in shortcuts)
         {
+            bool writingBackup = false;
             try
             {
                 using var link = ShellLink.Open(lnk, write: true);
                 if (ProgramOf(link.Target, link.Arguments) != exe.ToLowerInvariant()) continue;
-                string wanted = icoPath + ",0";
-                if (string.Equals(link.IconLocation, wanted, StringComparison.OrdinalIgnoreCase)) continue;
-                backups.TryAdd(lnk, Original(link));
+                string current = link.IconLocation;
+                if (string.Equals(current, wanted, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!backups.ContainsKey(lnk) || !IsAppIcon(current))
+                {
+                    backups[lnk] = Original(link);
+                    writingBackup = true;
+                    SaveBackups(path, backups);
+                    writingBackup = false;
+                }
                 link.IconLocation = wanted;
                 link.Save();
-                Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, Native.SHCNF_PATHW, lnk, IntPtr.Zero);
+                if (path == ShortcutsFile)
+                    Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, Native.SHCNF_PATHW, lnk, IntPtr.Zero);
                 changed++;
             }
-            catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (!writingBackup && ex is COMException or IOException or UnauthorizedAccessException)
             {
-                // A shortcut that can't be read or written is left as it is.
+                // Inaccessible shortcuts are skipped. A failed journal write stops the operation.
             }
         }
-        SaveBackups(backups);
-        if (changed > 0) Native.SHChangeNotify(Native.SHCNE_ASSOCCHANGED, Native.SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
+        if (changed > 0 && path == ShortcutsFile)
+            Native.SHChangeNotify(Native.SHCNE_ASSOCCHANGED, Native.SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
         return changed;
     }
 
-    /// <summary>The program's shortcuts get their own icons back (null: every program's).</summary>
+    private static bool IsAppIcon(string location) =>
+        location.StartsWith(AppsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+        location.EndsWith(".ico,0", StringComparison.OrdinalIgnoreCase);
+
     public static void RestoreShortcuts(string? exe)
     {
-        var backups = LoadBackups();
-        string mine = exe is null ? Root : AppIconPath(exe);
-        foreach (var (lnk, original) in backups.ToList())
+        lock (ShortcutLock)
+            RestoreShortcuts(exe, ShortcutsFile, Shortcuts(ShortcutFolders()));
+    }
+
+    internal static void RestoreShortcuts(string? exe, string path, IEnumerable<string> shortcuts)
+    {
+        var backups = LoadBackups(path);
+        // Only restore an icon still assigned to the shortcut's current program. Never
+        // discard an original just because the folder or link is temporarily inaccessible.
+        bool changed = false;
+        foreach (string lnk in shortcuts)
         {
             try
             {
-                if (!File.Exists(lnk))
-                {
-                    backups.Remove(lnk);
+                using var link = ShellLink.Open(lnk, write: true);
+                string? program = ProgramOf(link.Target, link.Arguments);
+                if (program is null || (exe is not null && !program.Equals(exe, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                }
-                using var link = ShellLink.Open(lnk, write: true);
-                if (!link.IconLocation.StartsWith(mine, StringComparison.OrdinalIgnoreCase)) continue;
-                link.IconLocation = original;
+                if (!link.IconLocation.Equals(AppIconPath(program) + ",0", StringComparison.OrdinalIgnoreCase)) continue;
+                // Old copies could assign an icon without recording the shortcut at all.
+                link.IconLocation = backups.TryGetValue(lnk, out string? original) ? original : DefaultIcon(link);
                 link.Save();
-                backups.Remove(lnk);
-                Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, Native.SHCNF_PATHW, lnk, IntPtr.Zero);
+                changed |= backups.Remove(lnk);
+                if (path == ShortcutsFile)
+                    Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, Native.SHCNF_PATHW, lnk, IntPtr.Zero);
             }
             catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
             {
+                // Keep the entry for a later retry.
             }
         }
-        SaveBackups(backups);
-        // Shortcuts that point into MacWin's folder without a backup (set by hand, or by an
-        // earlier test) get the program's own icon.
-        foreach (string lnk in Shortcuts(ShortcutFolders()))
-        {
-            try
-            {
-                using var link = ShellLink.Open(lnk, write: true);
-                if (!link.IconLocation.StartsWith(Root, StringComparison.OrdinalIgnoreCase) ||
-                    (exe is not null && ProgramOf(link.Target, link.Arguments) != exe.ToLowerInvariant())) continue;
-                link.IconLocation = DefaultIcon(link);
-                link.Save();
-                Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, Native.SHCNF_PATHW, lnk, IntPtr.Zero);
-            }
-            catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-        Native.SHChangeNotify(Native.SHCNE_ASSOCCHANGED, Native.SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
+        if (changed) SaveBackups(path, backups);
+        if (path == ShortcutsFile)
+            Native.SHChangeNotify(Native.SHCNE_ASSOCCHANGED, Native.SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
     }
 
     /// <summary>What a shortcut showed before any MacWin icon: its own setting, or - when it
     /// already points into MacWin's folder - the program's icon.</summary>
     private static string Original(ShellLink link) =>
-        link.IconLocation.StartsWith(Root, StringComparison.OrdinalIgnoreCase) ? DefaultIcon(link) : link.IconLocation;
+        IsAppIcon(link.IconLocation) ? DefaultIcon(link) : link.IconLocation;
 
     private static string DefaultIcon(ShellLink link)
     {
@@ -373,20 +400,6 @@ public static class AppIconStore
         return "";   // the target's own icon
     }
 
-    /// <summary>Restarts Explorer: the taskbar redraws pinned programs with their new icons
-    /// (it keeps the old ones in memory until then).</summary>
-    public static void RefreshTaskbar()
-    {
-        foreach (var p in Process.GetProcessesByName("explorer"))
-        {
-            try { p.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        }
-        // Windows starts the shell again by itself; a missing one is started here.
-        Task.Delay(2500).ContinueWith(_ =>
-        {
-            if (Process.GetProcessesByName("explorer").Length == 0) Process.Start("explorer.exe");
-        });
-    }
 
     // ---- programs on this PC -----------------------------------------------------------
 

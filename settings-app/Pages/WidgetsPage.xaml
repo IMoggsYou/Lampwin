@@ -32,7 +32,7 @@
                                     <Canvas>
                                         <Border x:Name="Plus" Width="22" Height="22" CornerRadius="11"
                                                 Canvas.Left="61" Canvas.Top="-7" Opacity="0"
-                                                Background="{DynamicResource Brush.Accent}">
+                                                Background="{DynamicResource Brush.AccentFill}">
                                             <Path Data="M5.5,11 H16.5 M11,5.5 V16.5" Stroke="White" StrokeThickness="2"
                                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                         </Border>

@@ -5,10 +5,13 @@
 #include <dwmapi.h>
 #include <shellscalingapi.h>
 #include <math.h>
+#include <new>
 #include "host/log.h"
 #include "host/render/device.h"
+#include "host/render/capture_alpha.h"
 #include "host/settings_store.h"
 #include "host/taskbar_locator.h"
+#include "host/window_frame.h"
 
 namespace {
 
@@ -29,22 +32,6 @@ void CloseJobHandles(GenieJob* job) {
     job->hFirst = job->hDone = job->hRevealed = nullptr;
 }
 
-// The box of a window's region on screen, physical px. With a region (MacWin's corners, or
-// a program's own shape) DWM's extended frame bounds are the whole window rect, invisible
-// resize border included; the DLL crops its snapshot to this box, so the genie must start
-// from it too. Region coordinates are the window's own: scaled for a DPI-virtualized one.
-bool RegionScreenRect(HWND hwnd, RECT* out) {
-    RECT box, win;
-    if (GetWindowRgnBox(hwnd, &box) == ERROR || IsRectEmpty(&box) || !GetWindowRect(hwnd, &win)) return false;
-    const UINT windowDpi = GetDpiForWindow(hwnd);
-    UINT dpiX = 96, dpiY = 96;
-    GetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
-    const float scale = windowDpi ? (float)dpiX / (float)windowDpi : 1.0f;
-    RECT r = {win.left + (LONG)lroundf(box.left * scale), win.top + (LONG)lroundf(box.top * scale),
-              win.left + (LONG)lroundf(box.right * scale), win.top + (LONG)lroundf(box.bottom * scale)};
-    IntersectRect(out, &r, &win);
-    return !IsRectEmpty(out);
-}
 
 // Where the window is on screen (its region's box, else DWM's extended frame). A window
 // already minimized when its request is read sits at Windows' parking spot (-32000,
@@ -150,6 +137,11 @@ uint32_t IpcServer::HandleAnim(const AnimRequest& r) {
     job->cropW = cropW;
     job->cropH = cropH;
     job->requestedAt = requestedAt;
+    if (TraceAnimations()) {
+        job->trace.pid = r.pid;
+        job->trace.kind = r.kind;
+        if (hasSnapshot) job->trace.captureMs = (int)(r.flags >> MW_REQ_CAPTURE_MS_SHIFT);
+    }
     job->durationMs = opening ? s.genie.openDurationMs : (closing ? s.genie.closeDurationMs : s.genie.durationMs);
     job->tiles = s.genie.meshQuality;
     job->style = effect == MW_EFFECT_SHATTER     ? kGenieShatter
@@ -192,28 +184,11 @@ uint32_t IpcServer::HandleAnim(const AnimRequest& r) {
     // zoom stay on the window's own monitor.
     job->hMon = s.genie.multiMonitor || shatter || zoom ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
                                                         : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    if (!IsZoomed(hwnd)) {
-        UINT dpiX = 96, dpiY = 96;
-        GetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
-        // A maximized window has no shadow; any other one takes its shadow along.
-        job->params.shadowScale = (float)dpiY / 96.0f;
-        // The corner the window really has, so the genie doesn't change it on the way.
-        // A window MacWin cut (it has a region, see corners.cpp) has the one from the
-        // settings; every other window has DWM's: Windows 11's circular 8 px, 4 px when
-        // asked for small corners, none when asked for square ones (also how MacWin
-        // squares a window when the settings say 0 px).
-        RECT rgnBox;
-        if (GetWindowRgnBox(hwnd, &rgnBox) != ERROR) {
-            job->cornerRadiusPx = (float)s.genie.cornerRadius * (float)dpiY / 96.0f;
-            job->cornerSmoothing = (float)s.genie.cornerSmoothing / 100.0f;
-        } else {
-            DWORD pref = DWMWCP_DEFAULT;
-            DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
-            const float dwmRadius = pref == DWMWCP_DONOTROUND ? 0.0f : pref == DWMWCP_ROUNDSMALL ? 4.0f : 8.0f;
-            job->cornerRadiusPx = dwmRadius * (float)dpiY / 96.0f;
-            job->cornerSmoothing = 0.0f;
-        }
-    }
+    if (!IsZoomed(hwnd))
+        job->params.shadowScale = WindowCorners(hwnd, job->cornerRadiusPx, job->cornerSmoothing);
+
+    // A previous lookup must never overtake a new request that hits the cache.
+    pending_.Take(hwnd, 0, [this](GenieJob* prior, DockTarget fallback) { Dispatch(prior, fallback); });
 
     // Pieces and zoom go nowhere in particular: no taskbar button to look for (no UIA scan
     // delay). A window closed with the pointer on it (its close button, mostly) breaks from
@@ -254,12 +229,27 @@ uint32_t IpcServer::HandleAnim(const AnimRequest& r) {
             // Joins / reverses a running genie, which keeps its own dock target.
             dock = fallback;
         } else {
-            locator_.ResolveAsync(hwnd, job->hMon, fallback, [this, job](DockTarget t) { Dispatch(job, t); });
+            const auto ticket = pending_.Begin(hwnd, job, fallback);
+            if (!ticket) {
+                renderer_.FailJob(job);
+                return MW_REPLY_FAIL;
+            }
+            locator_.ResolveAsync(hwnd, job->hMon, fallback, [this, hwnd, ticket](DockTarget t) {
+                pending_.Take(hwnd, ticket, [this, t](GenieJob* prior, DockTarget) { Dispatch(prior, t); });
+            });
             return MW_REPLY_OK;
         }
     }
     Dispatch(job, dock);
     return MW_REPLY_OK;
+}
+
+void IpcServer::Forget(HWND hwnd) {
+    pending_.Take(hwnd, 0, [this](GenieJob* job, DockTarget fallback) {
+        // A close owns the last captured frame and remains valid after destruction.
+        if (job->params.closing) Dispatch(job, fallback);
+        else renderer_.FailJob(job);
+    });
 }
 
 // Called on the IPC thread, or on the locator thread after a UIA scan.
@@ -280,6 +270,35 @@ void IpcServer::Dispatch(GenieJob* job, const DockTarget& dock) {
     renderer_.Submit(job);
 }
 
+// A custom region supplied by an app can be asymmetric or have holes.
+// Copy just its covered spans into the upload. The original section stays read-only.
+std::unique_ptr<DWORD[]> MaskedCapture(HWND window, const DWORD* pixels, int width, int height, bool repair) {
+    HRGN shape = CreateRectRgn(0, 0, 0, 0);
+    if (!shape) return {};
+    const DWORD size = GetWindowRgn(window, shape) == ERROR ? 0 : GetRegionData(shape, 0, nullptr);
+    std::unique_ptr<BYTE[]> buffer(size ? new (std::nothrow) BYTE[size] : nullptr);
+    auto* data = reinterpret_cast<RGNDATA*>(buffer.get());
+    bool ok = data && GetRegionData(shape, size, data) == size;
+    DeleteObject(shape);
+    if (!ok) return {};
+    std::unique_ptr<DWORD[]> out(new (std::nothrow) DWORD[(size_t)width * height]());
+    if (!out) return {};
+    auto* spans = reinterpret_cast<const RECT*>(data->Buffer);
+    const RECT bounds = {0, 0, width, height};
+    for (DWORD i = 0; i < data->rdh.nCount; ++i) {
+        RECT r;
+        if (!IntersectRect(&r, &bounds, &spans[i])) continue;
+        for (int y = r.top; y < r.bottom; ++y) {
+            size_t start = (size_t)y * width + r.left;
+            size_t count = (size_t)(r.right - r.left);
+            if (repair) {
+                for (size_t x = start; x < start + count; ++x) out[x] = pixels[x] | 0xff000000u;
+            } else memcpy(out.get() + start, pixels + start, count * sizeof(DWORD));
+        }
+    }
+    return out;
+}
+
 // Maps the DLL's capture, decides the alpha fallback and uploads it. PrintWindow wrote
 // straight into this section, so this is the only copy on its way to the GPU.
 bool IpcServer::UploadSnapshot(HANDLE hSection, GenieJob* job, int rawW, int rawH) {
@@ -287,18 +306,22 @@ bool IpcServer::UploadSnapshot(HANDLE hSection, GenieJob* job, int rawW, int raw
     const DWORD* px = (const DWORD*)MapViewOfFile(hSection, FILE_MAP_READ, 0, 0, bytes);
     if (!px) return false;
 
-    // The mod's fallback: if most of the extended frame came back fully transparent,
-    // the alpha channel isn't describing real translucency - treat it as opaque.
-    // Sampling every 4th pixel each way is plenty for a majority vote.
-    size_t samples = 0, zero = 0;
-    for (int y = job->cropY; y < job->cropY + job->cropH && y < rawH; y += 4) {
-        const DWORD* row = px + (size_t)y * rawW;
-        for (int x = job->cropX; x < job->cropX + job->cropW && x < rawW; x += 4) {
-            ++samples;
-            if ((row[x] >> 24) == 0) ++zero;
+    const RECT crop = {job->cropX, job->cropY, job->cropX + job->cropW, job->cropY + job->cropH};
+    DWORD material = DWMSBT_AUTO;
+    DwmGetWindowAttribute(job->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &material, sizeof(material));
+    const bool composited = (GetWindowLongPtrW(job->hwnd, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP)) ||
+                            (material != DWMSBT_AUTO && material != DWMSBT_NONE);
+    job->forceOpaque = mw::MissingGdiAlpha(px, rawW, crop, composited);
+    RECT box;
+    std::unique_ptr<DWORD[]> masked;
+    if (GetWindowRgnBox(job->hwnd, &box) != ERROR && !GetPropW(job->hwnd, MACWIN_REGION_PROP)) {
+        masked = MaskedCapture(job->hwnd, px, rawW, rawH, job->forceOpaque);
+        if (!masked) {
+            UnmapViewOfFile(px);
+            return false;
         }
+        job->forceOpaque = false;
     }
-    job->forceOpaque = samples > 0 && zero * 2 > samples;
 
     ComPtr<ID3D11Device> device = renderer_.Device();
     bool ok = false;
@@ -312,10 +335,13 @@ bool IpcServer::UploadSnapshot(HANDLE hSection, GenieJob* job, int rawW, int raw
         td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_IMMUTABLE;
         td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        D3D11_SUBRESOURCE_DATA init = {px, (UINT)(rawW * 4), 0};
+        D3D11_SUBRESOURCE_DATA init = {masked ? masked.get() : px, (UINT)(rawW * 4), 0};
         HRESULT hr = device->CreateTexture2D(&td, &init, job->raw.put());
         ok = SUCCEEDED(hr);
-        if (!ok) Log(L"ipc: snapshot upload %d x %d failed: 0x%08lX", rawW, rawH, (unsigned long)hr);
+        if (!ok) {
+            Log(L"ipc: snapshot upload %d x %d failed: 0x%08lX", rawW, rawH, (unsigned long)hr);
+            renderer_.CheckDevice();
+        }
     }
     UnmapViewOfFile(px);
     return ok;

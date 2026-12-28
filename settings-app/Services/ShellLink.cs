@@ -9,7 +9,7 @@ namespace MacWin.Settings;
 
 /// <summary>A .lnk shortcut through the shell's own IShellLink: its target, arguments and
 /// icon, read and written exactly as Explorer does.</summary>
-internal sealed class ShellLink : IDisposable
+internal sealed partial class ShellLink : IDisposable
 {
     private readonly IShellLinkW _link;
     private readonly string _path;
@@ -25,8 +25,16 @@ internal sealed class ShellLink : IDisposable
     public static ShellLink Open(string path, bool write = false)
     {
         var link = (IShellLinkW)new CShellLink();
-        ((IPersistFile)link).Load(path, write ? 0x00000002 /* STGM_READWRITE */ : 0 /* STGM_READ */);
-        return new ShellLink(link, path);
+        try
+        {
+            ((IPersistFile)link).Load(path, write ? 0x00000002 /* STGM_READWRITE */ : 0 /* STGM_READ */);
+            return new ShellLink(link, path);
+        }
+        catch
+        {
+            Marshal.ReleaseComObject(link);
+            throw;
+        }
     }
 
     public string Target

@@ -36,7 +36,7 @@
                 <c:SettingRow Title="{l:Tr settings.animations.duration.title}"
                               Description="{l:Tr settings.animations.duration.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="1500"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="50" Maximum="2000"
                                 TickFrequency="10" SmallChange="10" LargeChange="100" Value="{Binding DurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -75,7 +75,7 @@
                 <c:SettingRow Title="{l:Tr settings.animations.openDuration.title}" IsEnabled="{Binding HasOpenEffect}"
                               Description="{l:Tr settings.animations.openDuration.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="150" Maximum="1000"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="1500"
                                 TickFrequency="10" SmallChange="10" LargeChange="50" Value="{Binding OpenDurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -98,7 +98,7 @@
                 <c:SettingRow Title="{l:Tr settings.animations.closeDuration.title}" IsEnabled="{Binding HasCloseEffect}"
                               Description="{l:Tr settings.animations.closeDuration.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="800"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="1500"
                                 TickFrequency="10" SmallChange="10" LargeChange="50" Value="{Binding CloseDurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -124,6 +124,12 @@
                 <c:SettingRow Title="{l:Tr settings.animations.restore.title}"
                               Description="{l:Tr settings.animations.restore.description}">
                     <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding Restore}"/>
+                </c:SettingRow>
+                <Rectangle Style="{StaticResource RowSeparator}"/>
+                <c:SettingRow Title="{l:Tr settings.animations.switch.title}"
+                              Description="{l:Tr settings.animations.switch.description}">
+                    <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding SwitchAnimations}"
+                              AutomationProperties.Name="{l:Tr settings.animations.switch.title}"/>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.animations.multiMonitor.title}"
@@ -153,7 +159,7 @@
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.animations.unhideDuration.title}" IsEnabled="{Binding UnhideTaskbar}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="0" Maximum="3000"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="0" Maximum="5000"
                                 TickFrequency="50" SmallChange="50" LargeChange="250" Value="{Binding UnhideDurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"

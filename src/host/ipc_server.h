@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "common/ipc.h"
 #include "host/render/genie_effect.h"
+#include "host/pending_lookup.h"
 
 class Renderer;
 class SettingsStore;
@@ -18,6 +19,7 @@ class IpcServer {
 public:
     IpcServer(Renderer& r, SettingsStore& s, TaskbarLocator& l) : renderer_(r), settings_(s), locator_(l) {}
     LRESULT Handle(const COPYDATASTRUCT* cds);
+    void Forget(HWND hwnd);
 
 private:
     uint32_t HandleAnim(const AnimRequest& req);
@@ -27,4 +29,5 @@ private:
     Renderer& renderer_;
     SettingsStore& settings_;
     TaskbarLocator& locator_;
+    PendingLookup<GenieJob> pending_;
 };

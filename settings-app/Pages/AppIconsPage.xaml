@@ -107,7 +107,7 @@
         <Rectangle RadiusX="12" RadiusY="12" Stroke="{DynamicResource Brush.Accent}" StrokeThickness="2"
                    StrokeDashArray="4 3"/>
         <Border VerticalAlignment="Top" HorizontalAlignment="Center" Margin="16,18,16,0" Padding="16,8"
-                CornerRadius="8" Background="{DynamicResource Brush.Accent}">
+                CornerRadius="8" Background="{DynamicResource Brush.AccentFill}">
             <TextBlock Text="{l:Tr settings.icons.drop}" Foreground="White" FontWeight="SemiBold"
                        TextWrapping="Wrap" TextAlignment="Center"/>
         </Border>

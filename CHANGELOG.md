@@ -9,6 +9,81 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ## [Unreleased]
 
+### Added
+
+- When you switch between open windows, a brief highlight follows the active
+  window's edge. You can turn it off independently in Animations. It follows
+  the Windows accessibility setting for motion.
+- Windows with a compatible custom frame, including the frame style used by
+  Discord Phoenix, can use a custom radius while restored.
+
+### Changed
+
+- Window buttons have larger click targets and keyboard support. Settings now
+  have clearer focus outlines, stronger contrast and shorter page transitions
+  that respect the Windows animation preference.
+- Duration sliders now cover the full range of supported times.
+- All eleven icons in the settings sidebar are larger, with new artwork and more
+  distinct colors for each page.
+- Turning widgets or the island on and off no longer makes other windows wait
+  for those features to start or finish closing.
+
+### Security
+
+- The updater checks the installer name, release tag, download paths and a unique
+  checksum. It keeps the verified file locked against changes until launch.
+
+### Fixed
+
+- Turning automatic installs off during a download prevents a background install.
+  Interrupted updates and failed checks no longer make an old release look current.
+- The preview window no longer overlaps its hint. Turning off music on the
+  island stops its media watcher, even when other island features stay on.
+- Shatter and Fragments previews fade individual pieces and clear them when
+  you switch previews, leave the page or turn off Windows animations.
+- Removing the last Weather widget cancels its request. Changes to the wallpaper
+  and light and dark schedules are applied in order.
+- Start with Windows checks the actual task, user, executable and enabled logon
+  trigger. A conflict with the Window Overview shortcut now shows a notification.
+- Restarting File Explorer from settings targets the current desktop shell and
+  checks that the taskbar returns. Separate folder processes are left alone.
+- Switching away while Window Overview or the auto-hidden taskbar closes no
+  longer hands focus back to a previously selected window.
+- Reopening a window hidden in the tray can animate again even with the system
+  close effect. A late taskbar lookup no longer reverses a newer animation.
+- Zoom, Shatter and Fragments can reverse when you minimize during opening.
+  Shatter and Fragments keep the glass pieces joined before they start moving.
+- Lampwin keeps trying to restore graphics after a long display driver reset.
+- Window animations preserve transparent areas even when most of the window
+  is transparent. Lampwin respects an app's own window shape when it changes.
+- The resize border stays out of the way if Windows cannot create its cutout.
+  The corner radius slider now supports the full range up to 40 px.
+- Island follows the active monitor and the Windows motion setting as they
+  change. Its battery text has separate space for the percentage in both
+  reading directions. Microphone activity is labelled explicitly.
+- Island queues different notifications, gives low battery priority and
+  sends consecutive media clicks to the session that was on screen.
+- Island retries missing artwork, distinguishes albums, and separates wireless
+  displays from mirroring. Mixed monitor layouts open display settings.
+- Widgets and Island can recreate their drawing surfaces after device loss.
+- Privacy and Tweaks keep every original value if part of a switch fails to restore.
+  Lampwin also tells you when an app still needs to be installed from the Microsoft Store.
+- A locked, oversized or damaged settings file can no longer be mistaken for a new
+  installation. Settings can restore a valid backup while keeping the damaged file.
+- Shortcut icons are backed up before they change. Restoring an icon leaves later
+  manual changes alone.
+- Moving widgets and editing notes at the same time no longer replaces unrelated
+  settings. If a change cannot be saved, Settings warns you before closing and
+  lets you export your pending edits.
+- Settings checks the format, widget IDs and supported ranges before importing.
+  The export description now lists the personal data a file can contain.
+- Lampwin rejects program lists that would be cut short and explains that window
+  effect exclusions also keep the original corners and borders.
+- Editing a widget note no longer refreshes the frames of all open windows.
+- The macOS shape and custom radius apply again to compatible Chromium and Electron
+  windows. Windows using a detected system backdrop keep their native corners
+  to preserve the app's original material.
+
 ## [2.1.1] - 2026-11-09
 
 ### Fixed

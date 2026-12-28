@@ -61,7 +61,7 @@ public partial class App : Application
         if (ArgValue(e.Args, "--record-preview") is string recordDir)
         {
             Theme.Apply(ArgValue(e.Args, "--theme") == "dark");
-            PreviewRecorder.Run(recordDir, Math.Max(0, Array.IndexOf(SettingsModel.StyleNames, ArgValue(e.Args, "--style") ?? "modern")));
+            PreviewRecorder.Run(recordDir, ArgValue(e.Args, "--style") ?? "modern");
             Shutdown();
             return;
         }
@@ -94,9 +94,37 @@ public partial class App : Application
         }
 
         base.OnStartup(e);
-        var window = new MainWindow(snapshotDir, page);
-        MainWindow = window;
-        window.Show();
+        try
+        {
+            if (!Snapshot) CheckSettingsFile();
+            var window = new MainWindow(snapshotDir, page);
+            MainWindow = window;
+            window.Show();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log(ex);
+            if (!Snapshot)
+                MessageBox.Show(Loc.T("settings.error.settingsFile"), Project.Name, MessageBoxButton.OK,
+                                MessageBoxImage.Warning);
+            Shutdown(1);
+        }
+    }
+
+    private static void CheckSettingsFile()
+    {
+        Directory.CreateDirectory(SettingsStore.Folder);
+        try { _ = SettingsDocument.Read(SettingsStore.FilePath); }
+        catch (InvalidDataException)
+        {
+            if (SettingsDocument.Read(SettingsStore.BackupPath) is null ||
+                MessageBox.Show(Loc.T("settings.error.recover"), Project.Name, MessageBoxButton.YesNo,
+                                MessageBoxImage.Warning, MessageBoxResult.No,
+                                Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None)
+                    != MessageBoxResult.Yes ||
+                !SettingsDocument.Recover(SettingsStore.FilePath)) throw;
+            HostControl.NotifyReload();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -17,9 +17,10 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <vector>
 
-int RunCornerTest(HINSTANCE hInst, bool quiet);   // corner_test.cpp
+int RunCornerTest(HINSTANCE hInst, bool quiet, bool snap);   // corner_test.cpp
 
 namespace {
 
@@ -33,6 +34,36 @@ std::vector<Step> g_steps;
 size_t g_next = 0;
 int g_exitCode = 0;
 const UINT_PTR kTimer = 1;
+HANDLE g_trace = INVALID_HANDLE_VALUE;
+bool g_switchTest = false;
+
+// Only test clients produce input records. The observer correlates the QPC clock
+// with the trace from the host, without adding any imports to a hook DLL.
+void Record(HWND hwnd, const char* action) {
+    if (g_trace == INVALID_HANDLE_VALUE) return;
+    UINT cloak = 0;
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloak, sizeof(cloak)))) cloak = UINT_MAX;
+    LARGE_INTEGER tick;
+    QueryPerformanceCounter(&tick);
+    char line[256];
+    int n = snprintf(line, sizeof(line), "input=%s hwnd=%p qpc=%lld visible=%d iconic=%d cloak=%u focus=%d\n",
+                     action, (void*)hwnd, tick.QuadPart, !!IsWindowVisible(hwnd), !!IsIconic(hwnd), cloak,
+                     GetForegroundWindow() == hwnd);
+    DWORD written = 0;
+    if (n <= 0 || n >= (int)sizeof(line) || !WriteFile(g_trace, line, n, &written, nullptr) || written != (DWORD)n) {
+        g_exitCode = 14;
+    }
+}
+
+void CheckRestored(HWND hwnd) {
+    BOOL iconic = IsIconic(hwnd);
+    UINT cloaked = 0;
+    HRESULT hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+    if (!g_exitCode) {
+        g_exitCode = FAILED(hr) || !IsWindowVisible(hwnd) ? 13
+                   : (iconic && cloaked) ? 12 : iconic ? 10 : cloaked ? 11 : 0;
+    }
+}
 
 void Paint(HWND hwnd) {
     PAINTSTRUCT ps;
@@ -64,31 +95,42 @@ void Run(HWND hwnd) {
         return;
     }
     const Step& s = g_steps[g_next++];
+    static const char* const names[] = {"minimize", "restore", "minimize", "restore", "check", "close"};
+    Record(hwnd, names[s.action]);
     switch (s.action) {
         case kSysMin: PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0); break;
         case kSysRestore: PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0); break;
         case kShowMin: ShowWindow(hwnd, SW_MINIMIZE); break;
         case kShowRestore: ShowWindow(hwnd, SW_RESTORE); break;
-        case kClose: PostMessageW(hwnd, WM_CLOSE, 0, 0); return;   // default close: DestroyWindow
-        case kCheck: {
-            BOOL iconic = IsIconic(hwnd);
-            UINT cloaked = 0;
-            DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-            g_exitCode = (iconic && cloaked) ? 12 : iconic ? 10 : cloaked ? 11 : 0;
-            break;
-        }
+        case kClose: CheckRestored(hwnd); PostMessageW(hwnd, WM_CLOSE, 0, 0); return;
+        case kCheck: CheckRestored(hwnd); break;
     }
-    SetTimer(hwnd, kTimer, s.waitMs, nullptr);
+    if (!SetTimer(hwnd, kTimer, s.waitMs, nullptr)) {
+        g_exitCode = 15;
+        DestroyWindow(hwnd);
+    }
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_APP + 1: {
+            // Only the foreground fixture may hand focus to its visible partner.
+            if (!g_switchTest || GetForegroundWindow() != hwnd) return 0;
+            HWND peer = (HWND)lp;
+            DWORD pid = 0;
+            wchar_t name[64] = {};
+            GetWindowThreadProcessId(peer, &pid);
+            if (pid != wp || !GetClassNameW(peer, name, 64) || wcscmp(name, L"MacWinTestWindow") != 0 ||
+                !IsWindowVisible(peer) || IsIconic(peer)) return 0;
+            Record(hwnd, "switch");
+            return SetForegroundWindow(peer);
+        }
         case WM_PAINT: Paint(hwnd); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_TIMER:
             if (wp == kTimer) Run(hwnd);
             return 0;
-        case WM_DESTROY: PostQuitMessage(0); return 0;
+        case WM_DESTROY: Record(hwnd, "destroy"); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -104,7 +146,15 @@ int Count(const wchar_t* cmdLine, const wchar_t* flag) {
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (wcsstr(cmdLine, L"--corners")) return RunCornerTest(hInst, wcsstr(cmdLine, L"--quiet") != nullptr);
+    if (wcsstr(cmdLine, L"--corners"))
+        return RunCornerTest(hInst, wcsstr(cmdLine, L"--quiet") != nullptr, !wcsstr(cmdLine, L"--no-snap"));
+    g_switchTest = wcsstr(cmdLine, L"--switch-test") != nullptr;
+    if (const wchar_t* path = _wgetenv(L"MACWIN_TEST_TRACE")) {
+        g_trace = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (g_trace == INVALID_HANDLE_VALUE) return 14;
+    }
+    if (!!Count(cmdLine, L"--cycle") + !!Count(cmdLine, L"--rapid") + !!Count(cmdLine, L"--open-close") > 1)
+        return 16;
     for (int i = Count(cmdLine, L"--cycle"); i > 0; --i) {
         g_steps.insert(g_steps.end(),
                        {{kSysMin, 1500}, {kSysRestore, 1500}, {kShowMin, 1500}, {kShowRestore, 1500}});
@@ -137,9 +187,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
         g_next = 0;
         HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"MacWin – okno testowe", WS_OVERLAPPEDWINDOW,
                                     CW_USEDEFAULT, CW_USEDEFAULT, 900, 600, nullptr, nullptr, hInst, nullptr);
+        if (!hwnd) return 15;
+        Record(hwnd, "open");
         ShowWindow(hwnd, SW_SHOWNORMAL);
         UpdateWindow(hwnd);
-        if (!g_steps.empty()) SetTimer(hwnd, kTimer, 1500, nullptr);
+        if (g_switchTest) {
+            SetForegroundWindow(hwnd);
+            Record(hwnd, "ready");
+        }
+        if (!g_steps.empty() && !SetTimer(hwnd, kTimer, 1500, nullptr)) return 15;
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -147,5 +203,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
             DispatchMessageW(&msg);
         }
     }
+    if (g_trace != INVALID_HANDLE_VALUE) CloseHandle(g_trace);
     return g_exitCode;
 }

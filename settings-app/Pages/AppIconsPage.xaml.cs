@@ -435,9 +435,16 @@ public partial class AppIconsPage : UserControl
         });
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e)
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        AppIconStore.RefreshTaskbar();
-        TaskbarBar.Visibility = Visibility.Collapsed;
+        var button = (Button)sender;
+        button.IsEnabled = false;
+        try
+        {
+            if (await Task.Run(Native.RestartShellAsync)) TaskbarBar.Visibility = Visibility.Collapsed;
+            else MessageBox.Show(Window.GetWindow(this), Loc.T("settings.shell.restartFailed"), Project.Name,
+                                 MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { button.IsEnabled = true; }
     }
 }

@@ -35,7 +35,7 @@ std::atomic<ULONGLONG> g_nextPeek{0};   // kWaitHost: earliest GetTickCount64 of
 HANDLE g_hShutdown = nullptr;  // host's per-instance manual-reset event
 HANDLE g_hAlive = nullptr;     // host's per-instance mutex, abandoned if it crashes
 HANDLE g_hStop = nullptr;      // local: wakes our workers at shutdown
-HANDLE g_hActiveMark = nullptr;   // MACWIN_ACTIVE_FMT for this process (64-bit only)
+HANDLE g_hActiveMark = nullptr;   // present only for the lifetime of an active instance
 
 mw::ImageNames g_self;
 std::atomic<uint32_t> g_allowedGen{0xFFFFFFFFu};
@@ -239,8 +239,10 @@ State Activate() {
     // windows whoever minimizes it (see PeerAnimatesItself). The 32-bit helper hooks one
     // thread per program, so 32-bit programs leave it to the caller.
     swprintf(name, 96, MACWIN_ACTIVE_FMT, instance, GetCurrentProcessId());
-    g_hActiveMark = CreateEventW(nullptr, TRUE, FALSE, name);
+#else
+    swprintf(name, 96, MACWIN_ACTIVE32_FMT, instance, GetCurrentProcessId());
 #endif
+    g_hActiveMark = CreateEventW(nullptr, TRUE, FALSE, name);
     DbgLog(L"active (host instance %08X)", instance);
     return kActive;
 }

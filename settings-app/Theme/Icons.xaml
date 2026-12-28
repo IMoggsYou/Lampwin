@@ -1,46 +1,112 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin -->
 
-<!-- The sidebar's icons: Lampwin's own, drawn white on the coloured tiles like the settings
-     of iOS. Each is SVG path data on a 24 x 24 grid, filled even-odd (holes are cut out),
-     so it stays sharp at any display scale. The faint part of an icon is a second geometry
-     drawn at lower opacity. -->
+<!-- Original sidebar drawings. The 24-unit viewbox is fixed in the item template so that
+     the shadows, highlights and small details scale together at fractional display scales. -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- A genie lamp with a wisp of magic from its spout, centred by its weight rather than its
-         bounds (the sparkles are light, the lamp is heavy). -->
-    <PathGeometry x:Key="Icon.Animations" FillRule="EvenOdd"
-                  Figures="M5.31,11.77 H16.35 C17.27,11.77 17.92,11.49 18.56,11.03 L20.77,9.47 C21.23,9.19 21.69,9.65 21.41,10.11 L19.11,13.61 C17.92,15.63 15.43,16.92 12.49,16.92 H11.2 C8.07,16.92 5.86,15.08 5.31,11.77 Z M5.77,12.78 C4.02,11.95 2.83,12.6 2.83,13.7 C2.83,14.81 4.02,15.45 6.23,14.9 L6.51,15.82 C3.56,16.65 1.72,15.54 1.72,13.7 C1.72,11.86 3.75,10.67 6.23,11.95 Z M8.07,11.03 C8.35,9.1 10,8.09 12.12,8.09 C14.24,8.09 15.89,9.1 16.17,11.03 Z M10.97,6.89 A1.15,1.15 0 1 1 13.27,6.89 A1.15,1.15 0 1 1 10.97,6.89 Z M9.64,17.75 H14.6 A0.83,0.83 0 0 1 15.43,18.58 V18.58 A0.83,0.83 0 0 1 14.6,19.41 H9.64 A0.83,0.83 0 0 1 8.81,18.58 V18.58 A0.83,0.83 0 0 1 9.64,17.75 Z M19.76,6.62 A0.92,0.92 0 1 1 21.6,6.62 A0.92,0.92 0 1 1 19.76,6.62 Z M18.24,4.41 A0.69,0.69 0 1 1 19.62,4.41 A0.69,0.69 0 1 1 18.24,4.41 Z M20.72,3.21 A0.51,0.51 0 1 1 21.73,3.21 A0.51,0.51 0 1 1 20.72,3.21 Z"/>
-    <!-- A window with well rounded corners: a bold frame around faint content (Icon.CornersFaint). -->
-    <PathGeometry x:Key="Icon.Corners" FillRule="EvenOdd"
-                  Figures="M11,3.9 H13 A7.1,7.1 0 0 1 20.1,11 V13 A7.1,7.1 0 0 1 13,20.1 H11 A7.1,7.1 0 0 1 3.9,13 V11 A7.1,7.1 0 0 1 11,3.9 Z M11,6.1 H13 A4.9,4.9 0 0 1 17.9,11 V13 A4.9,4.9 0 0 1 13,17.9 H11 A4.9,4.9 0 0 1 6.1,13 V11 A4.9,4.9 0 0 1 11,6.1 Z"/>
-    <PathGeometry x:Key="Icon.CornersFaint" FillRule="EvenOdd"
-                  Figures="M11,7.6 H13 A3.4,3.4 0 0 1 16.4,11 V13 A3.4,3.4 0 0 1 13,16.4 H11 A3.4,3.4 0 0 1 7.6,13 V11 A3.4,3.4 0 0 1 11,7.6 Z"/>
-    <!-- Two small widgets over a wide one. -->
-    <PathGeometry x:Key="Icon.Widgets" FillRule="EvenOdd"
-                  Figures="M5.9,3.5 H8.6 A2.4,2.4 0 0 1 11,5.9 V8.6 A2.4,2.4 0 0 1 8.6,11 H5.9 A2.4,2.4 0 0 1 3.5,8.6 V5.9 A2.4,2.4 0 0 1 5.9,3.5 Z M15.4,3.5 H18.1 A2.4,2.4 0 0 1 20.5,5.9 V8.6 A2.4,2.4 0 0 1 18.1,11 H15.4 A2.4,2.4 0 0 1 13,8.6 V5.9 A2.4,2.4 0 0 1 15.4,3.5 Z M5.9,13 H18.1 A2.4,2.4 0 0 1 20.5,15.4 V18.1 A2.4,2.4 0 0 1 18.1,20.5 H5.9 A2.4,2.4 0 0 1 3.5,18.1 V15.4 A2.4,2.4 0 0 1 5.9,13 Z"/>
-    <!-- A display on its stand. -->
-    <PathGeometry x:Key="Icon.Desktop" FillRule="EvenOdd"
-                  Figures="M4.9,4 H19.1 A2.4,2.4 0 0 1 21.5,6.4 V14.1 A2.4,2.4 0 0 1 19.1,16.5 H4.9 A2.4,2.4 0 0 1 2.5,14.1 V6.4 A2.4,2.4 0 0 1 4.9,4 Z M5.2,5.8 H18.8 A0.9,0.9 0 0 1 19.7,6.7 V13.8 A0.9,0.9 0 0 1 18.8,14.7 H5.2 A0.9,0.9 0 0 1 4.3,13.8 V6.7 A0.9,0.9 0 0 1 5.2,5.8 Z M10.4,16.5 H13.6 L14,18.6 H10 Z M8.4,18.6 H15.6 A0.9,0.9 0 0 1 16.5,19.5 V19.5 A0.9,0.9 0 0 1 15.6,20.4 H8.4 A0.9,0.9 0 0 1 7.5,19.5 V19.5 A0.9,0.9 0 0 1 8.4,18.6 Z"/>
-    <!-- An app tile with a sparkle cut out. -->
-    <PathGeometry x:Key="Icon.AppIcons" FillRule="EvenOdd"
-                  Figures="M8.7,3.5 H15.3 A5.2,5.2 0 0 1 20.5,8.7 V15.3 A5.2,5.2 0 0 1 15.3,20.5 H8.7 A5.2,5.2 0 0 1 3.5,15.3 V8.7 A5.2,5.2 0 0 1 8.7,3.5 Z M12,6.4 L13.2,10.8 L17.6,12 L13.2,13.2 L12,17.6 L10.8,13.2 L6.4,12 L10.8,10.8 L12,6.4 Z"/>
-    <!-- A gear. -->
-    <PathGeometry x:Key="Icon.General" FillRule="EvenOdd"
-                  Figures="M10.87,4.89 L10.95,2.76 L13.05,2.76 L13.13,4.89 L15.27,5.58 L16.58,3.91 L18.28,5.14 L17.09,6.91 L18.42,8.73 L20.46,8.15 L21.11,10.14 L19.11,10.87 L19.11,13.13 L21.11,13.86 L20.46,15.85 L18.42,15.27 L17.09,17.09 L18.28,18.86 L16.58,20.09 L15.27,18.42 L13.13,19.11 L13.05,21.24 L10.95,21.24 L10.87,19.11 L8.73,18.42 L7.42,20.09 L5.72,18.86 L6.91,17.09 L5.58,15.27 L3.54,15.85 L2.89,13.86 L4.89,13.13 L4.89,10.87 L2.89,10.14 L3.54,8.15 L5.58,8.73 L6.91,6.91 L5.72,5.14 L7.42,3.91 L8.73,5.58 Z M8.9,12 A3.1,3.1 0 1 1 15.1,12 A3.1,3.1 0 1 1 8.9,12 Z"/>
-    <!-- A no-entry sign. -->
-    <PathGeometry x:Key="Icon.Exclusions" FillRule="EvenOdd"
-                  Figures="M3.4,12 A8.6,8.6 0 1 1 20.6,12 A8.6,8.6 0 1 1 3.4,12 Z M5.6,12 A6.4,6.4 0 1 1 18.4,12 A6.4,6.4 0 1 1 5.6,12 Z M8.36,6.73 L17.27,15.64 L15.64,17.27 L6.73,8.36 Z"/>
-    <!-- A shield with a keyhole. -->
-    <PathGeometry x:Key="Icon.Privacy" FillRule="EvenOdd"
-                  Figures="M12,2.4 L19.6,5.3 V11.2 C19.6,16 16.4,19.6 12,21.6 C7.6,19.6 4.4,16 4.4,11.2 V5.3 Z M11.1,12.1 A2.1,2.1 0 1 1 12.9,12.1 V14.7 Q12.9,15.6 12,15.6 Q11.1,15.6 11.1,14.7 Z"/>
-    <!-- Three sliders. -->
-    <PathGeometry x:Key="Icon.Tweaks" FillRule="EvenOdd"
-                  Figures="M4.5,7.4 L11.5,7.4 A0.9,0.9 0 0 0 11.5,5.6 L4.5,5.6 A0.9,0.9 0 0 0 4.5,7.4 Z M18.5,7.4 L19.5,7.4 A0.9,0.9 0 0 0 19.5,5.6 L18.5,5.6 A0.9,0.9 0 0 0 18.5,7.4 Z M12.5,6.5 A2.5,2.5 0 1 1 17.5,6.5 A2.5,2.5 0 1 1 12.5,6.5 Z M12,12.9 L19.5,12.9 A0.9,0.9 0 0 0 19.5,11.1 L12,11.1 A0.9,0.9 0 0 0 12,12.9 Z M6,12 A2.5,2.5 0 1 1 11,12 A2.5,2.5 0 1 1 6,12 Z M4.5,18.4 L10,18.4 A0.9,0.9 0 0 0 10,16.6 L4.5,16.6 A0.9,0.9 0 0 0 4.5,18.4 Z M17,18.4 L19.5,18.4 A0.9,0.9 0 0 0 19.5,16.6 L17,16.6 A0.9,0.9 0 0 0 17,18.4 Z M11,17.5 A2.5,2.5 0 1 1 16,17.5 A2.5,2.5 0 1 1 11,17.5 Z"/>
-    <!-- An i on a disc. -->
-    <PathGeometry x:Key="Icon.About" FillRule="EvenOdd"
-                  Figures="M3,12 A9,9 0 1 1 21,12 A9,9 0 1 1 3,12 Z M10.65,7.9 A1.35,1.35 0 1 1 13.35,7.9 A1.35,1.35 0 1 1 10.65,7.9 Z M12,10.3 H12 A1.1,1.1 0 0 1 13.1,11.4 V16.1 A1.1,1.1 0 0 1 12,17.2 H12 A1.1,1.1 0 0 1 10.9,16.1 V11.4 A1.1,1.1 0 0 1 12,10.3 Z"/>
-    <!-- The island: a pill with a cover and level bars. -->
-    <PathGeometry x:Key="Icon.Island" FillRule="EvenOdd"
-                  Figures="M7,7.5 H17 A4.5,4.5 0 0 1 21.5,12 V12 A4.5,4.5 0 0 1 17,16.5 H7 A4.5,4.5 0 0 1 2.5,12 V12 A4.5,4.5 0 0 1 7,7.5 Z M6.3,10 H8.3 A1.3,1.3 0 0 1 9.6,11.3 V12.7 A1.3,1.3 0 0 1 8.3,14 H6.3 A1.3,1.3 0 0 1 5,12.7 V11.3 A1.3,1.3 0 0 1 6.3,10 Z M13.8,10.6 H13.8 A0.6,0.6 0 0 1 14.4,11.2 V12.8 A0.6,0.6 0 0 1 13.8,13.4 H13.8 A0.6,0.6 0 0 1 13.2,12.8 V11.2 A0.6,0.6 0 0 1 13.8,10.6 Z M16,9.6 H16 A0.6,0.6 0 0 1 16.6,10.2 V13.8 A0.6,0.6 0 0 1 16,14.4 H16 A0.6,0.6 0 0 1 15.4,13.8 V10.2 A0.6,0.6 0 0 1 16,9.6 Z M18.2,10.9 H18.2 A0.6,0.6 0 0 1 18.8,11.5 V12.5 A0.6,0.6 0 0 1 18.2,13.1 H18.2 A0.6,0.6 0 0 1 17.6,12.5 V11.5 A0.6,0.6 0 0 1 18.2,10.9 Z"/>
+    <Pen x:Key="Icon.Line" Brush="White" Thickness="2.2" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+    <Pen x:Key="Icon.Track" Brush="#99FFFFFF" Thickness="2.4" StartLineCap="Round" EndLineCap="Round"/>
+
+    <!-- Lamp, handle and a spark rising from the spout. -->
+    <DrawingGroup x:Key="Icon.Animations">
+        <GeometryDrawing Pen="{StaticResource Icon.Line}" Geometry="M6.5,11 C0,7.6 0.3,17.8 7.7,15.2"/>
+        <GeometryDrawing Brush="#C7EBFF" Geometry="M6.4,9.5 Q7.2,6.6 10.3,6.6 Q13.4,6.6 14.3,9.5 Z
+            M9,5.6 A1.3,1.3 0 1 1 11.6,5.6 A1.3,1.3 0 1 1 9,5.6 Z"/>
+        <GeometryDrawing Brush="White" Geometry="M4.6,10.8 H14.4 C18,10.8 20,8.2 22.8,8.6
+            C19.6,11.3 19.1,17.4 11.4,17.4 Q5.6,17.4 4.6,10.8 Z
+            M9.4,18.3 H13.4 L15.6,20 Q16.2,21 15,21 H7.8 Q6.6,21 7.2,20 Z"/>
+        <GeometryDrawing Brush="#FFF6AD" Geometry="M18.5,0.6 Q19,4.2 22.4,4.6 Q19,5.2 18.5,8.4
+            Q18,5.2 14.6,4.6 Q18,4.2 18.5,0.6 Z"/>
+    </DrawingGroup>
+
+    <!-- Curve handles at either end of a rounded corner. -->
+    <DrawingGroup x:Key="Icon.Corners">
+        <GeometryDrawing Brush="#73FFFFFF" Geometry="M4,4 H20 V20 H18.2 V5.8 H4 Z"/>
+        <GeometryDrawing Brush="#42FFFFFF" Geometry="M4,5 C15,5 19,9 19,20 H7 Q4,20 4,17 Z"/>
+        <GeometryDrawing Pen="{StaticResource Icon.Line}" Geometry="M4,5 C15,5 19,9 19,20"/>
+        <GeometryDrawing Brush="White" Geometry="M2,2.5 H7 V7.5 H2 Z M16.5,17 H21.5 V22 H16.5 Z"/>
+        <GeometryDrawing Brush="#C1FFDD" Geometry="M17.3,4.9 A1.8,1.8 0 1 0 20.9,4.9 A1.8,1.8 0 1 0 17.3,4.9"/>
+    </DrawingGroup>
+
+    <!-- A clock and two smaller widgets. -->
+    <DrawingGroup x:Key="Icon.Widgets">
+        <GeometryDrawing Brush="White" Geometry="M5,3 H10 Q13,3 13,6 V18 Q13,21 10,21 H5 Q2,21 2,18 V6 Q2,3 5,3 Z
+            M17.5,3 H19.5 Q22,3 22,5.5 V8.5 Q22,11 19.5,11 H17.5 Q15,11 15,8.5 V5.5 Q15,3 17.5,3 Z"/>
+        <GeometryDrawing Brush="#A9ECFF" Geometry="M17.5,13 H19.5 Q22,13 22,15.5 V18.5 Q22,21 19.5,21 H17.5
+            Q15,21 15,18.5 V15.5 Q15,13 17.5,13 Z"/>
+        <GeometryDrawing Brush="#2086E8" Geometry="M3.3,9 A4.2,4.2 0 1 0 11.7,9 A4.2,4.2 0 1 0 3.3,9 Z"/>
+        <GeometryDrawing Brush="White" Geometry="M6.8,6 H8.2 V8.6 L10.2,9.8 L9.5,11.1 L6.8,9.4 Z"/>
+        <GeometryDrawing Brush="#8AC7FF" Geometry="M4.6,15.6 H10.4 V17.6 H4.6 Z"/>
+    </DrawingGroup>
+
+    <!-- The island in playback mode. -->
+    <DrawingGroup x:Key="Icon.Island">
+        <GeometryDrawing Brush="#998CEC" Geometry="M6.7,5.5 H17.3 A6.5,6.5 0 0 1 17.3,18.5 H6.7 A6.5,6.5 0 0 1 6.7,5.5"/>
+        <GeometryDrawing Brush="#090813" Geometry="M6.7,6.6 H17.3 A5.4,5.4 0 0 1 17.3,17.4 H6.7 A5.4,5.4 0 0 1 6.7,6.6"/>
+        <GeometryDrawing Geometry="M6,8.9 H8.2 Q10.2,8.9 10.2,10.9 V13.1 Q10.2,15.1 8.2,15.1 H6 Q4,15.1 4,13.1
+            V10.9 Q4,8.9 6,8.9 Z">
+            <GeometryDrawing.Brush>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#FFDB6B" Offset="0"/>
+                    <GradientStop Color="#FF347D" Offset="0.62"/>
+                    <GradientStop Color="#A348FF" Offset="1"/>
+                </LinearGradientBrush>
+            </GeometryDrawing.Brush>
+        </GeometryDrawing>
+        <GeometryDrawing Brush="#58FFCC" Geometry="M13,10 H14.6 V14 H13 Z M15.7,8.6 H17.3 V15.4 H15.7 Z M18.4,10.5
+            H20 V13.5 H18.4 Z"/>
+    </DrawingGroup>
+
+    <!-- A monitor with a mountain landscape. -->
+    <DrawingGroup x:Key="Icon.Desktop">
+        <GeometryDrawing Brush="#2646A1" Geometry="M2.5,5 H21.5 V16 H2.5 Z"/>
+        <GeometryDrawing Brush="#67DFFF" Geometry="M2,13 L8,7.5 L16,15 V16 H2 Z"/>
+        <GeometryDrawing Brush="#C0F5FF" Geometry="M8,16 L16,8 L22,14 V16 Z"/>
+        <GeometryDrawing Brush="White" Geometry="M4.4,3.2 H19.6 Q23,3.2 23,6.6 V14.4 Q23,17.8 19.6,17.8 H4.4
+            Q1,17.8 1,14.4 V6.6 Q1,3.2 4.4,3.2 Z M4.4,5.3 Q3.2,5.3 3.2,6.5 V14.3 Q3.2,15.5 4.4,15.5 H19.6
+            Q20.8,15.5 20.8,14.3 V6.5 Q20.8,5.3 19.6,5.3 Z M10,17.8 H14 L14.5,19.5 H16 Q17,19.5 17,21.3
+            H7 Q7,19.5 8,19.5 H9.5 Z"/>
+    </DrawingGroup>
+
+    <!-- A stack of app tiles with a sparkle cut out of the front one. -->
+    <DrawingGroup x:Key="Icon.AppIcons">
+        <GeometryDrawing Brush="#AFFFEAB8" Geometry="M6,1.6 H14 Q18,1.6 18,5.6 H9.6 Q5.6,5.6 5.6,9.6 V18
+            Q1.6,18 1.6,14 V6 Q1.6,1.6 6,1.6 Z"/>
+        <GeometryDrawing Brush="White" Geometry="M11,7 H18 Q22,7 22,11 V18 Q22,22 18,22 H11 Q7,22 7,18 V11 Q7,7 11,7 Z
+            M14.5,8.8 Q15.5,13.5 20.2,14.5 Q15.5,15.5 14.5,20.2 Q13.5,15.5 8.8,14.5 Q13.5,13.5 14.5,8.8 Z"/>
+    </DrawingGroup>
+
+    <DrawingGroup x:Key="Icon.General">
+        <GeometryDrawing Brush="White" Geometry="M10,1.6 H14 L14.6,4.3 L16.1,4.9 L18.4,3.5 L21.1,6.3 L19.6,8.6
+            L20.1,10 L22.4,10.5 V13.5 L19.9,14.2 L19.2,15.8 L20.7,18.1 L18,20.8 L15.7,19.3 L14.2,19.9 L13.6,22.4
+            H10.4 L9.8,19.9 L8.3,19.3 L6,20.8 L3.3,18.1 L4.8,15.8 L4.1,14.2 L1.6,13.5 V10.5 L3.9,10 L4.4,8.6
+            L2.9,6.3 L5.6,3.5 L7.9,4.9 L9.4,4.3 Z M6.8,12 A5.2,5.2 0 1 1 17.2,12 A5.2,5.2 0 1 1 6.8,12 Z"/>
+        <GeometryDrawing Brush="#C3EBF5FF" Geometry="M8.2,12 A3.8,3.8 0 1 1 15.8,12 A3.8,3.8 0 1 1 8.2,12 Z
+            M10,12 A2,2 0 1 1 14,12 A2,2 0 1 1 10,12 Z"/>
+    </DrawingGroup>
+
+    <DrawingGroup x:Key="Icon.Exclusions">
+        <GeometryDrawing Brush="White" Geometry="M2,12 A10,10 0 1 0 22,12 A10,10 0 1 0 2,12 Z
+            M5.9,7.8 A7.4,7.4 0 0 0 16.2,18.1 Z M7.8,5.9 A7.4,7.4 0 0 1 18.1,16.2 Z"/>
+    </DrawingGroup>
+
+    <DrawingGroup x:Key="Icon.Privacy">
+        <GeometryDrawing Brush="White" Geometry="M12,1.5 L21,5 V10.5 Q21,18 12,22.5 Q3,18 3,10.5 V5 Z
+            M10.65,12.4 A2.9,2.9 0 1 1 13.35,12.4 L13.9,16.2 H10.1 Z"/>
+        <GeometryDrawing Brush="#B0D7FF" Geometry="M12,1.5 V6.9 A2.9,2.9 0 0 1 13.35,12.4 L13.9,16.2 H12 V22.5
+            Q21,18 21,10.5 V5 Z"/>
+    </DrawingGroup>
+
+    <DrawingGroup x:Key="Icon.Tweaks">
+        <GeometryDrawing Pen="{StaticResource Icon.Track}" Geometry="M3,5 H21 M3,12 H21 M3,19 H21"/>
+        <GeometryDrawing Brush="White" Geometry="M5,5 A3,3 0 1 1 11,5 A3,3 0 1 1 5,5 Z
+            M13,12 A3,3 0 1 1 19,12 A3,3 0 1 1 13,12 Z M7,19 A3,3 0 1 1 13,19 A3,3 0 1 1 7,19 Z"/>
+    </DrawingGroup>
+
+    <DrawingGroup x:Key="Icon.About">
+        <GeometryDrawing Brush="White" Geometry="M2,12 A10,10 0 1 0 22,12 A10,10 0 1 0 2,12 Z
+            M10.3,7 A1.7,1.7 0 1 0 13.7,7 A1.7,1.7 0 1 0 10.3,7 Z
+            M9.3,10.2 H13.4 V16.3 H15 V18 H9 V16.3 H10.6 V12 H9.3 Z"/>
+    </DrawingGroup>
 </ResourceDictionary>

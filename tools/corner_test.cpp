@@ -2,14 +2,10 @@
 // MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
 // MacWinTestWindow --corners: checks MacWin's window corners (hook/effects/corners.cpp)
-// on a window MacWin takes for a Chromium one - Chromium's class name prefix, no title
-// bar, the client area is the whole visible window - that also asks DWM for rounded
-// corners and Mica, as Electron apps do. Steps: first cut, resize, move, maximize,
-// restore, Snap (Win + Left), close. Each step checks the window region, the shade (shadow
-// window) and the grip (resize border) around the window, and the DWM attributes MacWin
-// overrides while a window is cut.
+// on two custom frames. One uses the same class and system backdrop as Discord Phoenix.
+// The other switches between an opaque frame and a system material like ChatGPT's.
 //
-// Needs MacWin running with "Okna innych programów" on and this program not excluded.
+// Needs MacWin running with the macOS shape, a positive radius and this program not excluded.
 // The Snap step presses Win + Left (and Esc for Snap Assist) - only while this window is
 // in the foreground, otherwise it is skipped. Report: %TEMP%\MacWinCornerTest.txt and,
 // without --quiet, a message box. Exit code: number of failed checks; 100 = the window
@@ -22,11 +18,12 @@
 #include <string>
 #include <vector>
 
-int RunCornerTest(HINSTANCE hInst, bool quiet);
+int RunCornerTest(HINSTANCE hInst, bool quiet, bool snap);
 
 namespace {
 
-const wchar_t kClass[] = L"Chrome_WidgetWin_MacWinCornerTest";
+const wchar_t kClass[] = L"Zed::Window";
+const wchar_t kChromium[] = L"Chrome_WidgetWin_MacWinCornerTest";
 
 struct Report {
     std::wstring text;
@@ -209,17 +206,48 @@ void CheckCut(Report& r, HWND h) {
 
 // DWM's border color cannot be read back (DwmGetWindowAttribute refuses
 // DWMWA_BORDER_COLOR), so only the rounding and the backdrop are checked.
-void CheckOverrides(Report& r, HWND h, bool cut) {
+void CheckOverrides(Report& r, HWND h, bool cut, int expectedBackdrop = DWMSBT_AUTO, int nativeCorner = DWMWCP_ROUND) {
     const int corner = DwmInt(h, DWMWA_WINDOW_CORNER_PREFERENCE);
     const int backdrop = DwmInt(h, DWMWA_SYSTEMBACKDROP_TYPE);
     wchar_t detail[96];
     swprintf(detail, 96, L"corner %d, backdrop %d", corner, backdrop);
-    if (cut) {
-        r.Check(corner == DWMWCP_DONOTROUND && backdrop == DWMSBT_NONE, L"DWM rounding and Mica off", detail);
-    } else {
-        r.Check(corner == DWMWCP_ROUND && backdrop == DWMSBT_MAINWINDOW, L"the program's DWM rounding and Mica back",
-                detail);
+    r.Check(corner == (cut ? DWMWCP_DONOTROUND : nativeCorner) && backdrop == expectedBackdrop,
+            L"expected rounding and the program's own backdrop", detail);
+}
+
+void CheckBackdropChanges(Report& r, HINSTANCE inst) {
+    HWND h = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, kChromium, L"MacWin – test rogów", WS_OVERLAPPEDWINDOW,
+                             200, 150, 780, 530, nullptr, nullptr, inst, nullptr);
+    r.Check(h != nullptr, L"Chromium test window created");
+    if (!h) return;
+    int round = DWMWCP_ROUND, backdrop = DWMSBT_MAINWINDOW;
+    DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
+    DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+    SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    ShowWindow(h, SW_SHOWNORMAL);
+    Pump(900);
+    auto checkNative = [&] {
+        RECT box;
+        r.Check(!RegionScreen(h, &box) && FindHelpers(h).all.empty(), L"no clipping or helpers over a system material");
+        CheckOverrides(r, h, false, backdrop, round);
+    };
+    checkNative();
+    for (int material : {DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMSBT_TABBEDWINDOW}) {
+        backdrop = DWMSBT_NONE;
+        DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+        Pump(300);
+        CheckCut(r, h);
+        // A theme can set a new preference before requesting the material. The
+        // preference must take effect as soon as the region goes away.
+        round = round == DWMWCP_ROUND ? DWMWCP_ROUNDSMALL : DWMWCP_ROUND;
+        DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
+        CheckOverrides(r, h, true, backdrop);
+        backdrop = material;
+        DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+        Pump(300);
+        checkNative();
     }
+    DestroyWindow(h);
 }
 
 void PressKeys(std::initializer_list<WORD> down) {
@@ -253,7 +281,7 @@ void SaveReport(const Report& r, const std::wstring& path) {
 
 }  // namespace
 
-int RunCornerTest(HINSTANCE hInst, bool quiet) {
+int RunCornerTest(HINSTANCE hInst, bool quiet, bool snap) {
     WNDCLASSEXW wc = {sizeof(wc)};
     wc.lpfnWndProc = Proc;
     wc.hInstance = hInst;
@@ -261,19 +289,19 @@ int RunCornerTest(HINSTANCE hInst, bool quiet) {
     wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
     wc.lpszClassName = kClass;
     RegisterClassExW(&wc);
+    wc.lpszClassName = kChromium;
+    RegisterClassExW(&wc);
 
     Report r;
     r.Line(L"MacWin – test rogów okien");
     HWND h = CreateWindowExW(0, kClass, L"MacWin – test rogów", WS_OVERLAPPEDWINDOW, 200, 150, 900, 620, nullptr,
                              nullptr, hInst, nullptr);
     if (!h) return 100;
-    // What Electron asks of DWM; MacWin turns it off while the window is cut.
-    int round = DWMWCP_ROUND, mica = DWMSBT_MAINWINDOW;
+    int round = DWMWCP_ROUND;
     COLORREF border = RGB(255, 140, 0);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
     DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &border, sizeof(border));
-    DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &mica, sizeof(mica));
     DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     ShowWindow(h, SW_SHOWNORMAL);
@@ -286,8 +314,8 @@ int RunCornerTest(HINSTANCE hInst, bool quiet) {
     int code = 0;
     if (!RegionScreen(h, &region)) {
         r.Line(L"");
-        r.Line(L"Okno nie zostało przycięte: MacWin nie działa, przełącznik „Okna innych programów” jest");
-        r.Line(L"wyłączony albo ten program jest w wykluczeniach.");
+        r.Line(L"Sprawdź, czy Lampwin działa, ma ustawiony kształt macOS z promieniem powyżej 0 px");
+        r.Line(L"i czy ten program nie jest wykluczony.");
         code = 100;
     } else {
         r.Line(L"");
@@ -327,7 +355,9 @@ int RunCornerTest(HINSTANCE hInst, bool quiet) {
         auto isArranged = (IsWindowArranged_t)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged");
         SetForegroundWindow(h);
         Pump(200);
-        if (!isArranged) {
+        if (!snap) {
+            r.Skip(L"Snap", L"--no-snap requested");
+        } else if (!isArranged) {
             r.Skip(L"Snap", L"no IsWindowArranged in this Windows");
         } else if (GetForegroundWindow() != h) {
             r.Skip(L"Snap", L"the test window is not in the foreground, keys would go elsewhere");
@@ -351,6 +381,23 @@ int RunCornerTest(HINSTANCE hInst, bool quiet) {
             Pump(500);
         }
 
+        // Same bounding box, different outline. Lampwin must release its grip
+        // and must not remove this shape when a system backdrop is enabled.
+        RECT box = {};
+        int type = GetWindowRgnBox(h, &box);
+        HRGN replacement = CreateEllipticRgnIndirect(&box);
+        const bool changed = type != ERROR && replacement && SetWindowRgn(h, replacement, TRUE);
+        if (!changed && replacement) DeleteObject(replacement);
+        r.Check(changed, L"application replaced the region");
+        int backdrop = DWMSBT_MAINWINDOW;
+        DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+        Pump(300);
+        HRGN current = CreateRectRgn(0, 0, 0, 0), expected = CreateEllipticRgnIndirect(&box);
+        r.Check(current && expected && GetWindowRgn(h, current) != ERROR && EqualRgn(current, expected),
+                L"application region survives a backdrop change");
+        if (expected) DeleteObject(expected);
+        if (current) DeleteObject(current);
+        r.Check(FindHelpers(h).all.empty(), L"no helpers over application-owned shape");
         r.Line(L"7. Zamknięcie");
         const std::vector<HWND> helpers = FindHelpers(h).all;
         PostMessageW(h, WM_CLOSE, 0, 0);
@@ -361,6 +408,8 @@ int RunCornerTest(HINSTANCE hInst, bool quiet) {
         wchar_t detail[64];
         swprintf(detail, 64, L"%d of %d left", left, (int)helpers.size());
         r.Check(left == 0, L"shade and grip gone", detail);
+        r.Line(L"8. Zmiana tła okna");
+        CheckBackdropChanges(r, hInst);
         code = r.failed;
     }
     if (IsWindow(h)) DestroyWindow(h);

@@ -11,6 +11,7 @@
 Take the snapshots while MacWin (Lampwin) is running (the sidebar shows its state), with a few
 icons given to programs on the App Icons page.
 """
+import json
 import os
 import sys
 
@@ -55,8 +56,15 @@ def with_shadow(canvas, window, x, y, blur=34, offset=22, opacity=110):
     canvas.alpha_composite(window, (x, y))
 
 
-def shot(name, page):
-    return Image.open(os.path.join(SHOTS, name, f"page{page}.png")).convert("RGBA")
+def shot(name, page, end=False):
+    folder = os.path.join(SHOTS, name)
+    with open(os.path.join(folder, "pages.json"), encoding="utf-8-sig") as source:
+        filename = json.load(source)[page]
+    if end:
+        bottom = filename.removesuffix(".png") + "-end.png"
+        if os.path.isfile(os.path.join(folder, bottom)):
+            filename = bottom
+    return Image.open(os.path.join(folder, filename)).convert("RGBA")
 
 
 def save(img, name):
@@ -73,17 +81,17 @@ DARK_BLOBS = [(1100, 120, 380, (80, 120, 255), 70), (150, 900, 360, (255, 90, 15
 os.makedirs(OUT, exist_ok=True)
 
 # Settings window, light (the Animations page with its live genie) and dark (Corners).
-for theme, stops, blobs, page, name in (("en-light", LIGHT, LIGHT_BLOBS, 0, "settings-light.png"),
-                                        ("en-dark", DARK, DARK_BLOBS, 1, "settings-dark.png")):
+for theme, stops, blobs, page, name in (("en-light", LIGHT, LIGHT_BLOBS, "animations", "settings-light.png"),
+                                        ("en-dark", DARK, DARK_BLOBS, "corners", "settings-dark.png")):
     win = shot(theme, page)
     canvas = gradient(1300, 980, stops, blobs).convert("RGBA")
     with_shadow(canvas, win, (1300 - win.width) // 2, (980 - win.height) // 2 - 14)
     save(canvas, name)
 
 # Pages of their own: App Icons (dark, its list of icons) and Privacy (light).
-for theme, stops, blobs, file, name in (("en-dark", DARK, DARK_BLOBS, "page3-end.png", "app-icons.png"),
-                                        ("en-light", LIGHT, LIGHT_BLOBS, "page6.png", "privacy.png")):
-    win = Image.open(os.path.join(SHOTS, theme, file)).convert("RGBA")
+for theme, stops, blobs, page, name in (("en-dark", DARK, DARK_BLOBS, "icons", "app-icons.png"),
+                                        ("en-light", LIGHT, LIGHT_BLOBS, "privacy", "privacy.png")):
+    win = shot(theme, page, end=page == "icons")
     canvas = gradient(1300, 980, stops, blobs).convert("RGBA")
     with_shadow(canvas, win, (1300 - win.width) // 2, (980 - win.height) // 2 - 14)
     save(canvas, name)
@@ -99,7 +107,7 @@ langs = [("ja", "Japanese"), ("ar", "Arabic (right-to-left)"), ("hi", "Hindi"), 
 cell_w, cell_h = 660, 520
 canvas = gradient(cell_w * 2 + 60, cell_h * 2 + 40, LIGHT, LIGHT_BLOBS).convert("RGBA")
 for i, (code, label) in enumerate(langs):
-    win = shot(code, 0)
+    win = shot(code, "animations")
     win = win.resize((550, 400), Image.LANCZOS)
     x = 30 + (i % 2) * (cell_w) + (cell_w - win.width) // 2
     y = 24 + (i // 2) * cell_h
@@ -117,7 +125,7 @@ print("icon.png", icon.size)
 
 # Social preview (GitHub: Settings -> General -> Social preview), 1280 x 640.
 canvas = gradient(1280, 640, DARK, [(1050, 80, 330, (80, 120, 255), 80), (120, 620, 300, (255, 90, 150), 70)]).convert("RGBA")
-win = shot("en-light", 0).resize((660, 480), Image.LANCZOS)
+win = shot("en-light", "animations").resize((660, 480), Image.LANCZOS)
 with_shadow(canvas, win, 640, 120, blur=26, offset=16, opacity=120)
 big_icon = icon.resize((150, 150), Image.LANCZOS)
 canvas.alpha_composite(big_icon, (70, 120))

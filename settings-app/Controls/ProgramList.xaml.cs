@@ -41,27 +41,41 @@ public partial class ProgramList : UserControl
 
     private void UpdateEmpty() => EmptyText.Visibility = Items is { Count: > 0 } ? Visibility.Collapsed : Visibility.Visible;
 
-    private void Add(string raw)
+    internal static bool CheckCapacity(DependencyObject owner, IEnumerable<string> values)
     {
-        if (Items is null) return;
+        if (SettingsDocument.ProgramListFits(values)) return true;
+        MessageBox.Show(Window.GetWindow(owner), Loc.T("settings.list.full"), Project.Name, MessageBoxButton.OK,
+                        MessageBoxImage.Warning, MessageBoxResult.OK,
+                        Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None);
+        return false;
+    }
+
+    private bool Add(string raw)
+    {
+        if (Items is null) return false;
         string name = raw.Trim().Trim('"').ToLowerInvariant();
-        if (name.Length == 0) return;
-        if (!Items.Contains(name)) Items.Add(name);
+        if (name.Length == 0) return false;
+        string? match = Items.FirstOrDefault(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            if (!CheckCapacity(this, Items.Append(name))) return false;
+            Items.Add(name);
+        }
+        else name = match;
         List.SelectedItem = name;
         List.ScrollIntoView(name);
+        return true;
     }
 
     private void AddName_Click(object sender, RoutedEventArgs e)
     {
-        Add(NameBox.Text);
-        NameBox.Clear();
+        if (Add(NameBox.Text)) NameBox.Clear();
     }
 
     private void NameBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
-        Add(NameBox.Text);
-        NameBox.Clear();
+        if (Add(NameBox.Text)) NameBox.Clear();
         e.Handled = true;
     }
 

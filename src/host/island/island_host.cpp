@@ -22,9 +22,10 @@ namespace island {
 namespace {
 
 const wchar_t kClass[] = L"MacWinIsland_v1";
-const UINT WM_APP_CONFIG = WM_APP + 1;   // the settings changed (read them from Shared)
+const UINT WM_APP_CONFIG = WM_APP + 1;   // lParam: ConfigUpdate*
 const UINT WM_APP_MEDIA = WM_APP + 2;    // lParam: widgets::MediaInfo*
 const UINT WM_APP_CHANGE = WM_APP + 3;   // wParam: Change
+const UINT WM_APP_FOREGROUND = WM_APP + 4;
 const UINT_PTR kFrameTimer = 1, kTickTimer = 2, kHoverTimer = 3, kLeaveTimer = 4;
 
 // The window: room for the largest card and the bubble beside it, the island's top 8 DIPs
@@ -35,15 +36,6 @@ const ULONGLONG kNoteMs = 2600, kCardMs = 5500;
 // Paused music stays this long before the island lets it go.
 const ULONGLONG kPausedMs = 30000;
 
-// What the main thread hands over: the settings, the texts, the reading direction.
-struct Shared {
-    SRWLOCK lock = SRWLOCK_INIT;
-    Config config;
-    widgets::Texts texts;
-    bool rtl = false;
-    HANDLE stop = nullptr;
-    std::atomic<HWND> window{nullptr};
-};
 
 // A spring towards `target`, a little bouncy, like the island on the iPhone. `eps` is how
 // close counts as there: a quarter of a DIP for sizes, far less for values from 0 to 1.
@@ -151,18 +143,20 @@ ComPtr<IWICBitmapSource> ProgramIcon(IWICImagingFactory* wic, const std::wstring
 
 class Island {
 public:
-    Island(Shared* shared, HWND notify, UINT msg) : shared_(shared), notify_(notify), msg_(msg) {}
+    Island(HWND notify, UINT msg) : notify_(notify), msg_(msg) {}
+    HWND Window() const { return hwnd_; }
     ~Island();
-    bool Create();
+    bool Create(ConfigUpdate initial);
     void Run();
 
 private:
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
     LRESULT Handle(UINT m, WPARAM wp, LPARAM lp);
 
-    void ReadConfig();
+    void ReadConfig(ConfigUpdate value);
     void ReadEverything();
     void OnMedia(widgets::MediaInfo* info);
+    void ApplyMusic();
     void OnChange(Change change, LPARAM lp);
     void OnPower();
     void Note(View view, ULONGLONG ms);
@@ -178,7 +172,7 @@ private:
     void Click(POINT px);
     void Request(const wchar_t* uri);
 
-    Shared* shared_;
+
     HWND notify_;
     UINT msg_;
     HWND hwnd_ = nullptr;
@@ -213,7 +207,7 @@ private:
     bool micMuted_ = false;
     MirrorInfo mirror_;
     View note_ = View::None;
-    ULONGLONG noteUntil_ = 0;
+    Notes notes_;
     int airplane_ = -1, cellular_ = -1, battery_ = 0;
     bool onAc_ = true;
     std::wstring output_, outputId_;
@@ -240,6 +234,10 @@ private:
     Action hover_ = Action::None, lit_ = Action::None, press_ = Action::None;
     LARGE_INTEGER last_ = {};
     UINT frameMs_ = 0;
+    using WaitClock = DWORD(WINAPI*)(UINT, const HANDLE*, DWORD);
+    HMODULE compositor_ = nullptr;
+    WaitClock clock_ = nullptr;
+    bool onClock_ = false;
     float unit_ = 1;
     POINT origin_ = {};   // the window's top left, px
     SIZE size_ = {};
@@ -247,19 +245,25 @@ private:
 };
 
 Island::~Island() {
+    if (compositor_) FreeLibrary(compositor_);
     spectrum_.Stop();
     mic_.Stop();
     media_.Stop();
     watcher_.Stop();
     audio_.Stop();
-    if (hwnd_) DestroyWindow(hwnd_);
-    // Covers posted to a window that is gone: nobody else frees them.
+    // Drain posted data after the producers stop and before destroying the window.
     MSG msg;
-    while (PeekMessageW(&msg, nullptr, WM_APP_MEDIA, WM_APP_MEDIA, PM_REMOVE)) delete (widgets::MediaInfo*)msg.lParam;
+    while (PeekMessageW(&msg, nullptr, WM_APP_CONFIG, WM_APP_MEDIA, PM_REMOVE)) {
+        if (msg.message == WM_APP_CONFIG) delete (ConfigUpdate*)msg.lParam;
+        if (msg.message == WM_APP_MEDIA) delete (widgets::MediaInfo*)msg.lParam;
+    }
+    if (hwnd_) DestroyWindow(hwnd_);
 }
 
-bool Island::Create() {
+bool Island::Create(ConfigUpdate initial) {
     if (!g_.Init(L"en-US")) return false;
+    compositor_ = LoadLibraryExW(L"dcomp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (compositor_) clock_ = (WaitClock)(void*)GetProcAddress(compositor_, "DCompositionWaitForCompositorClock");
     // Values from 0 to 1: settled when within a fraction of a percent. Hover lights evenly,
     // a press bounces back.
     for (Spring* s : {&presence_, &bubbleIn_, &live_, &hoverAmount_, &pressAmount_}) s->eps = 0.004f;
@@ -284,12 +288,11 @@ bool Island::Create() {
     }
     BOOL on = TRUE;
     DwmSetWindowAttribute(hwnd_, DWMWA_EXCLUDED_FROM_PEEK, &on, sizeof(on));
-    shared_->window = hwnd_;
     caps_ = DetectCapabilities();
-    ReadConfig();
+    ReadConfig(std::move(initial));
     audio_.Start(hwnd_, WM_APP_CHANGE);
     watcher_.Start(hwnd_, WM_APP_CHANGE);
-    media_.Start(hwnd_, WM_APP_MEDIA, true, config_.youtube);
+    ApplyMusic();
     ReadEverything();
     Log(L"island: on (battery %d, wireless %d, mobile broadband %d)", caps_.battery, caps_.wireless, caps_.cellular);
     Update();
@@ -297,24 +300,43 @@ bool Island::Create() {
 }
 
 void Island::Run() {
+    MSG msg;
     for (;;) {
-        const DWORD r = MsgWaitForMultipleObjectsEx(1, &shared_->stop, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (r == WAIT_OBJECT_0) return;
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) return;
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        if (onClock_ && clock_) {
+            // Only short transitions use the compositor clock. Drain clicks,
+            // configuration and shutdown messages before drawing another frame.
+            if (clock_(0, nullptr, 50) == WAIT_FAILED) clock_ = nullptr;
+            for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
+                if (msg.message == WM_QUIT) return;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (onClock_) Animate();
+            continue;
         }
+        BOOL result = GetMessageW(&msg, nullptr, 0, 0);
+        if (result == -1) Log(L"island: message wait failed (%lu)", GetLastError());
+        if (result <= 0) break;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
     }
 }
 
-void Island::ReadConfig() {
-    AcquireSRWLockShared(&shared_->lock);
-    config_ = shared_->config;
-    texts_ = shared_->texts;
-    rtl_ = shared_->rtl;
-    ReleaseSRWLockShared(&shared_->lock);
+void Island::ReadConfig(ConfigUpdate value) {
+    config_ = value.config;
+    notes_.Filter([this](View view) {
+        switch (view) {
+            case View::LowBattery: return config_.lowBattery;
+            case View::Charging: return config_.charging;
+            case View::Silent: case View::Sound: return config_.silent;
+            case View::AirplaneOn: case View::AirplaneOff: return config_.airplane;
+            case View::Output: return config_.output;
+            case View::MobileData: return config_.mobileData;
+            default: return false;
+        }
+    });
+    texts_ = std::move(value.texts);
+    rtl_ = value.rtl;
     BOOL animations = TRUE;
     motion_ = !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) || animations;
 }
@@ -335,8 +357,31 @@ void Island::ReadEverything() {
     }
 }
 
+void Island::ApplyMusic() {
+    if (config_.music) {
+        media_.Start(hwnd_, WM_APP_MEDIA, true, config_.youtube);
+    } else if (media_.Running()) {
+        media_.Stop();
+        MSG msg;
+        while (PeekMessageW(&msg, hwnd_, WM_APP_MEDIA, WM_APP_MEDIA, PM_REMOVE)) {
+            delete (widgets::MediaInfo*)msg.lParam;
+        }
+        music_ = {};
+        musicSeen_ = 0;
+        soundSource_.clear();
+        soundPid_ = 0;
+        spectrum_.Stop();
+        prevArt_.reset();
+        art_.reset();
+        prevTitle_.clear();
+        prevBy_.clear();
+        trackStart_ = -10;
+    }
+}
+
 void Island::OnMedia(widgets::MediaInfo* info) {
     std::unique_ptr<widgets::MediaInfo> owned(info);
+    if (!config_.music) return;
     const bool newCover = info->art != music_.art;
     // Another song: the last one's cover and words fade out under the new ones.
     const bool newSong = music_.present && (info->title != music_.title || info->artist != music_.artist);
@@ -391,10 +436,7 @@ bool Island::Levels(float out[5]) const {
 }
 
 void Island::Note(View view, ULONGLONG ms) {
-    // The same note again (muted twice): its symbol plays once more.
-    if (view == note_) faceStart_ = time_;
-    note_ = view;
-    noteUntil_ = GetTickCount64() + ms;
+    notes_.Push(view, ms, GetTickCount64());
     Update();
 }
 
@@ -402,6 +444,7 @@ void Island::OnChange(Change change, LPARAM lp) {
     switch (change) {
         case kCallChanged: {
             CallInfo now = ReadCall();
+            if (now.active && !call_.active) preferred_ = View::None;
             if (now.path != call_.path) callIcon_ = ProgramIcon(g_.Wic(), now.path, 96);
             call_ = now;
             micMuted_ = audio_.MicMuted();
@@ -463,7 +506,7 @@ void Island::OnPower() {
 // then music); the next one in the bubble.
 void Island::Update() {
     const ULONGLONG now = GetTickCount64();
-    if (note_ != View::None && now >= noteUntil_ && !hovering_) note_ = View::None;
+    note_ = notes_.Next(now, hovering_ && !suppressed_);
     std::vector<View> activities;
     if (config_.calls && call_.active) activities.push_back(View::Call);
     if (config_.mirroring && mirror_.active) activities.push_back(View::Mirroring);
@@ -477,7 +520,8 @@ void Island::Update() {
     View shown = note_ != View::None ? note_ : activities.empty() ? View::None : activities[0];
     View bubble = View::None;
     if (note_ != View::None) {
-        if (!activities.empty()) bubble = activities[0];
+        if (config_.calls && call_.active) bubble = View::Call;
+        else if (!activities.empty()) bubble = activities[0];
     } else if (activities.size() > 1) {
         bubble = activities[1];
     }
@@ -534,7 +578,6 @@ void Island::Update() {
     if (visible_) {
         // The clock of a call, the song's position, the notes' end, a game going full screen.
         if (!suppressed_) SetTimer(hwnd_, kTickTimer, 1000, nullptr);
-        frameMs_ = 0;   // Animate picks the pace again
         Animate();
     }
 }
@@ -568,7 +611,8 @@ Scene Island::SceneFor(View view, bool expanded) const {
     s.view = view;
     s.expanded = expanded && Expandable(view);
     s.bubble = bubble_;
-    s.time = time_;
+    s.motion = motion_;
+    s.time = motion_ ? time_ : 0;
     s.texts = &texts_;
     s.rtl = rtl_;
     s.media = &music_;
@@ -611,8 +655,10 @@ void Island::Animate() {
     QueryPerformanceFrequency(&freq);
     float dt = last_.QuadPart ? (float)(now.QuadPart - last_.QuadPart) / (float)freq.QuadPart : 0.016f;
     last_ = now;
-    dt = std::min(dt, 1.0f / 30);
     time_ += dt;
+    // Keep the wall clock accurate and integrate only a bounded spring interval.
+    const bool settledAfterPause = dt >= 0.5f;
+    dt = std::min(dt, 0.5f);
     // The microphone's level walks along the bars, a new reading every 70 ms: the call's voice
     // seen as it goes, rather than five bars jumping together. A square root, because a
     // speaking voice peaks far below full scale.
@@ -627,8 +673,10 @@ void Island::Animate() {
     // A few small steps: the springs stay stable at any frame rate.
     live_.target = BarsLive() ? 1.0f : 0.0f;
     hoverAmount_.target = hover_ != Action::None ? 1.0f : 0.0f;
-    for (int i = 0; i < 4; ++i) {
-        for (Spring* s : {&w_, &h_, &presence_, &bubbleIn_, &live_, &hoverAmount_, &pressAmount_}) s->Step(dt / 4);
+    const int steps = std::max(1, (int)ceilf(dt * 240));
+    for (Spring* s : {&w_, &h_, &presence_, &bubbleIn_, &live_, &hoverAmount_, &pressAmount_}) {
+        if (!motion_ || settledAfterPause) s->Snap();
+        else for (int i = 0; i < steps; ++i) s->Step(dt / steps);
     }
     presence_.x = std::min(std::max(presence_.x, 0.0f), 1.0f);
     hoverAmount_.x = std::min(std::max(hoverAmount_.x, 0.0f), 1.0f);
@@ -641,6 +689,7 @@ void Island::Animate() {
     if (!moving && shown_ == View::None && presence_.x < 0.02f) {
         // Gone: nothing to draw, no timers.
         visible_ = false;
+        onClock_ = false;
         KillTimer(hwnd_, kFrameTimer);
         if (!suppressed_) KillTimer(hwnd_, kTickTimer);
         frameMs_ = 0;
@@ -653,24 +702,25 @@ void Island::Animate() {
     // Smooth while it moves; the level bars (and the song's progress under them) and a title
     // gliding along need fewer.
     const bool steady = BarsLive() || (shown_ != View::None && Scrolls(g_, SceneFor(shown_, expanded_)));
-    const UINT pace = moving ? 15 : steady ? 33 : 0;
+    onClock_ = moving && clock_;
+    const UINT pace = onClock_ ? 0 : moving ? 15 : steady ? 33 : 0;
     if (pace != frameMs_) {
         frameMs_ = pace;
         if (pace) SetTimer(hwnd_, kFrameTimer, pace, nullptr);
         else KillTimer(hwnd_, kFrameTimer);
-        if (!pace) last_.QuadPart = 0;
     }
+    if (!pace && !onClock_) last_.QuadPart = 0;
 }
 
 // Something started to move (the pointer, a press): frames until it settles.
 void Island::Wake() {
     if (!visible_) return;
-    frameMs_ = 0;
     Animate();
 }
 
 void Island::Render() {
     if (!visible_ || !size_.cx) return;
+    if (!surface_.Resize(g_, size_.cx, size_.cy)) return;
     ID2D1RenderTarget* rt = surface_.Begin();
     if (!rt) return;
     rt->SetTransform(D2D1::Matrix3x2F::Scale(unit_, unit_));
@@ -716,7 +766,7 @@ void Island::Render() {
         DrawContent(g_, rt, s, cx, kTop, w, h, w_.target, h_.target, settle * in, 0.94f + 0.06f * in, &hits_);
         if (faded) rt->PopLayer();
     }
-    surface_.End();
+    if (!surface_.End()) return;
     POINT src = {0, 0};
     BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(hwnd_, nullptr, &origin_, &size_, surface_.Dc(), &src, 0, &blend, ULW_ALPHA);
@@ -755,16 +805,13 @@ void Island::Click(POINT px) {
             break;
         case Action::PlayPause:
             // To the app shown, not to whatever Windows' media keys would reach (a film, say).
-            if (!media_.Send(widgets::MediaCommand::PlayPause)) PressMediaKey(VK_MEDIA_PLAY_PAUSE);
-            music_.playing = !music_.playing;   // Windows tells the truth in a moment
-            playStart_ = time_;
-            if (music_.playing) musicSeen_ = GetTickCount64();
+            if (!media_.Send(widgets::MediaCommand::PlayPause, music_)) Log(L"island: play command unavailable");
             break;
         case Action::Next:
-            if (!media_.Send(widgets::MediaCommand::Next)) PressMediaKey(VK_MEDIA_NEXT_TRACK);
+            if (!media_.Send(widgets::MediaCommand::Next, music_)) Log(L"island: next command unavailable");
             break;
         case Action::Previous:
-            if (!media_.Send(widgets::MediaCommand::Previous)) PressMediaKey(VK_MEDIA_PREV_TRACK);
+            if (!media_.Send(widgets::MediaCommand::Previous, music_)) Log(L"island: previous command unavailable");
             break;
         case Action::MicMute:
             audio_.SetMicMuted(!micMuted_);
@@ -772,24 +819,25 @@ void Island::Click(POINT px) {
             break;
         case Action::ShowApp: ShowCallWindow(call_); break;
         case Action::StopMirroring:
-            StopMirroring(mirror_);
+            if (!StopMirroring(mirror_)) Request(L"ms-settings:display");
+            mirror_ = ReadMirroring();
             expanded_ = false;
             break;
         case Action::OpenAirplane:
             Request(L"ms-settings:network-airplanemode");
-            note_ = View::None;
+            notes_.Dismiss();
             break;
         case Action::OpenCellular:
             Request(L"ms-settings:network-cellular");
-            note_ = View::None;
+            notes_.Dismiss();
             break;
-        case Action::Dismiss: note_ = View::None; break;
+        case Action::Dismiss: notes_.Dismiss(); break;
         case Action::ToggleMute: audio_.SetMuted(!audio_.Muted()); break;
         case Action::Swap:
             // The bubble's activity takes the island (a note there goes).
             if (bubble_ == View::Music) musicSeen_ = GetTickCount64();
             preferred_ = bubble_;
-            note_ = View::None;
+            notes_.Dismiss();
             expanded_ = false;
             break;
         case Action::None: return;
@@ -809,12 +857,24 @@ LRESULT CALLBACK Island::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 LRESULT Island::Handle(UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
-        case WM_APP_CONFIG:
-            ReadConfig();
-            media_.SetYouTube(config_.youtube);
+        case kWorkerStop:
+            PostQuitMessage(0);
+            return 0;
+        case WM_APP_CONFIG: {
+            std::unique_ptr<ConfigUpdate> change((ConfigUpdate*)lp);
+            if (!change) return 0;
+            ReadConfig(std::move(*change));
+            ApplyMusic();
             caps_ = DetectCapabilities();
             if (visible_) Place();
             Update();
+            return 0;
+        }
+        case WM_APP_FOREGROUND:
+            if (visible_ && config_.followActive) {
+                Place();
+                Update();
+            }
             return 0;
         case WM_APP_MEDIA:
             OnMedia((widgets::MediaInfo*)lp);
@@ -833,6 +893,12 @@ LRESULT Island::Handle(UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_SETTINGCHANGE:
+            if (wp == SPI_SETCLIENTAREAANIMATION) {
+                BOOL animations = TRUE;
+                motion_ = !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) || animations;
+                faceStart_ = trackStart_ = playStart_ = time_ - 10;
+                Update();
+            }
             if (wp == SPI_SETWORKAREA && visible_) {
                 Place();
                 Render();
@@ -915,54 +981,26 @@ LRESULT Island::Handle(UINT m, WPARAM wp, LPARAM lp) {
 // IslandHost (main thread)
 // ---------------------------------------------------------------------------
 
-namespace {
-Shared* g_shared = nullptr;   // owned by IslandHost; one island per process
-}  // namespace
-
 void IslandHost::Init(HWND notify, UINT msg) {
-    notify_ = notify;
-    msg_ = msg;
-}
-
-void IslandHost::Apply(const Config& config, const widgets::Texts& texts, bool rtl) {
-    if (!config.enabled) {
-        Stop();
-        return;
-    }
-    if (!g_shared) {
-        g_shared = new Shared();
-        g_shared->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    }
-    AcquireSRWLockExclusive(&g_shared->lock);
-    g_shared->config = config;
-    g_shared->texts = texts;
-    g_shared->rtl = rtl;
-    ReleaseSRWLockExclusive(&g_shared->lock);
-    if (thread_.joinable()) {
-        // The thread reads them itself; it takes them when it starts anyway.
-        if (HWND w = g_shared->window.load()) PostMessageW(w, WM_APP_CONFIG, 0, 0);
-        return;
-    }
-    ResetEvent(g_shared->stop);
-    Shared* shared = g_shared;
-    HWND notify = notify_;
-    UINT msg = msg_;
-    thread_ = std::thread([shared, notify, msg] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        {
-            Island island(shared, notify, msg);
-            if (island.Create()) island.Run();
-            shared->window = nullptr;
+    worker_.Init(notify, msg, WM_APP_CONFIG, [](HWND owner, UINT message, std::unique_ptr<ConfigUpdate> initial) {
+        Island island(owner, message);
+        if (!island.Create(std::move(*initial))) {
+            Log(L"island: could not start");
+            return;
         }
-        CoUninitialize();
+        if (!PostMessageW(owner, message, kWorkerReady, (LPARAM)island.Window())) return;
+        island.Run();
+        Log(L"island: off");
     });
 }
 
-void IslandHost::Stop() {
-    if (!thread_.joinable()) return;
-    SetEvent(g_shared->stop);
-    thread_.join();
-    Log(L"island: off");
+void IslandHost::ForegroundChanged() {
+    worker_.Notify(WM_APP_FOREGROUND);
+}
+
+void IslandHost::Apply(const Config& config, const widgets::Texts& texts, bool rtl) {
+    if (config.enabled) worker_.Apply({config, texts, rtl});
+    else worker_.Stop();
 }
 
 // ---------------------------------------------------------------------------
@@ -975,7 +1013,7 @@ int IslandSnapshot(const std::wstring& dir, const std::wstring& language) {
     widgets::Graphics g;
     if (!g.Init(i18n::LocaleName())) return 1;
     const widgets::Texts texts = i18n::All(L"host.island.");
-    const float unit = 1.5f, W = 820, H = 760;
+    const float unit = 1.5f, W = 820;
 
     widgets::MediaInfo media;
     media.present = media.playing = true;
@@ -1038,12 +1076,8 @@ int IslandSnapshot(const std::wstring& dir, const std::wstring& language) {
         }
     };
 
-    widgets::Surface surface;
-    if (!surface.Resize(g, (int)(W * unit), (int)(H * unit))) return 1;
-    ID2D1RenderTarget* rt = surface.Begin();
-    if (!rt) return 1;
-    rt->SetTransform(D2D1::Matrix3x2F::Scale(unit, unit));
-    backdrop(rt, W, H);
+    struct Card { Scene scene; D2D1_SIZE_F size; float x, y; };
+    std::vector<Card> cards;
     float x = 20, y = 20, rowH = 0;
     for (const Sample& sample : samples) {
         const Scene s = make(sample.view, sample.expanded, sample.bubble, sample.micMuted, sample.song);
@@ -1054,14 +1088,25 @@ int IslandSnapshot(const std::wstring& dir, const std::wstring& language) {
             y += rowH + 18;
             rowH = 0;
         }
-        Draw(g, rt, s, x + size.width / 2, y, size.width, size.height, 1, nullptr);
-        if (s.bubble != View::None) {
-            DrawBubble(g, rt, s, x + size.width + kBubbleGap + kBubble / 2, y + kBubble / 2, kBubble, 1);
-        }
+        cards.push_back({s, size, x, y});
         x += total + 18;
         rowH = std::max(rowH, size.height);
     }
-    surface.End();
+    const float height = y + rowH + 20;
+    widgets::Surface surface;
+    if (!surface.Resize(g, (int)(W * unit), (int)ceilf(height * unit))) return 1;
+    ID2D1RenderTarget* rt = surface.Begin();
+    if (!rt) return 1;
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(unit, unit));
+    backdrop(rt, W, height);
+    for (const auto& card : cards) {
+        const auto size = card.size;
+        Draw(g, rt, card.scene, card.x + size.width / 2, card.y, size.width, size.height, 1, nullptr);
+        if (card.scene.bubble != View::None)
+            DrawBubble(g, rt, card.scene, card.x + size.width + kBubbleGap + kBubble / 2,
+                       card.y + kBubble / 2, kBubble, 1);
+    }
+    if (!surface.End()) return 1;
     if (!widgets::SavePng(g, surface.Bits(), surface.Width(), surface.Height(), dir + L"\\island.png")) return 1;
 
     // island-motion.png: how each view comes in (and play and pause trade places), frame by
@@ -1093,7 +1138,7 @@ int IslandSnapshot(const std::wstring& dir, const std::wstring& language) {
         }
         y += 196;
     }
-    strip.End();
+    if (!strip.End()) return 1;
     return widgets::SavePng(g, strip.Bits(), strip.Width(), strip.Height(), dir + L"\\island-motion.png") ? 0 : 1;
 }
 

@@ -78,8 +78,8 @@ public sealed class GeniePreview : Grid
     private readonly Rectangle _indicator = new() { Width = 14, Height = 3, RadiusX = 1.5, RadiusY = 1.5 };
     private readonly MeshGeometry3D _mesh = new();
     private readonly ImageBrush _texture = new();
-    private readonly MeshGeometry3D _shards = new();
-    private readonly ImageBrush _shardTexture = new();
+    private readonly Model3DGroup _shards = new();
+    private readonly List<(MeshGeometry3D mesh, ImageBrush brush, GeometryModel3D model)> _pieces = new();
     private int _shardCols, _shardRows;
     private uint _shardSeed;
     // A one-off demo (shatter, zoom) just closed the window: it fades back, then the loop.
@@ -138,9 +138,7 @@ public sealed class GeniePreview : Grid
         var material = new DiffuseMaterial(_texture);
         _view.Children.Add(new ModelVisual3D { Content = new AmbientLight(Colors.White) });
         _view.Children.Add(new ModelVisual3D { Content = new GeometryModel3D(_mesh, material) { BackMaterial = material } });
-        RenderOptions.SetBitmapScalingMode(_shardTexture, BitmapScalingMode.HighQuality);
-        var shardMaterial = new DiffuseMaterial(_shardTexture);
-        _view.Children.Add(new ModelVisual3D { Content = new GeometryModel3D(_shards, shardMaterial) { BackMaterial = shardMaterial } });
+        _view.Children.Add(new ModelVisual3D { Content = _shards });
         // The window keeps its shadow all the way, as in the real animation.
         _view.Effect = new DropShadowEffect { Color = Colors.Black, Direction = 270, ShadowDepth = 2.5, BlurRadius = 16, Opacity = 0.32 };
         _scene.Children.Add(_view);
@@ -156,11 +154,26 @@ public sealed class GeniePreview : Grid
         };
 
         ApplyTheme();
-        Theme.Changed += ApplyTheme;
         MouseLeftButtonUp += (_, _) => Reverse();
         IsVisibleChanged += (_, _) => UpdateRunning();
-        Loaded += (_, _) => UpdateRunning();
-        Unloaded += (_, _) => UpdateRunning(force: false);
+        Loaded += (_, _) =>
+        {
+            Theme.Changed += ApplyTheme;
+            SystemParameters.StaticPropertyChanged += MotionChanged;
+            ApplyTheme();
+            UpdateRunning();
+        };
+        Unloaded += (_, _) =>
+        {
+            Theme.Changed -= ApplyTheme;
+            SystemParameters.StaticPropertyChanged -= MotionChanged;
+            UpdateRunning(force: false);
+        };
+    }
+
+    private void MotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation)) UpdateRunning();
     }
 
     private void Layout(double w)
@@ -172,7 +185,7 @@ public sealed class GeniePreview : Grid
         double startX = (w - (IconCount * IconSize + (IconCount - 1) * IconGap)) / 2;
         for (int i = 0; i < _iconTiles.Count; i++) Canvas.SetLeft(_iconTiles[i], startX + i * (IconSize + IconGap));
         _dockX = startX + TargetIcon * (IconSize + IconGap) + IconSize / 2;
-        _winRect = new GenieMath.Rect((w - WinW) / 2 - 20, 24, WinW, WinH);
+        _winRect = new GenieMath.Rect((w - WinW) / 2 - 20, 38, WinW, WinH);
         _shownT = double.NaN;   // the mesh depends on the layout
         Canvas.SetLeft(_indicator, _dockX - _indicator.Width / 2);
     }
@@ -181,11 +194,24 @@ public sealed class GeniePreview : Grid
     {
         // Windows' animation effects off: the preview shows the window at rest.
         bool run = force && IsLoaded && IsVisible && Motion.On;
-        if (run == _running) return;
-        _running = run;
-        if (run) _started = false;   // coming back to the page restarts the loop
-        if (run) CompositionTarget.Rendering += OnFrame;
-        else CompositionTarget.Rendering -= OnFrame;
+        if (run != _running)
+        {
+            _running = run;
+            if (run) CompositionTarget.Rendering += OnFrame;
+            else CompositionTarget.Rendering -= OnFrame;
+            _started = false;
+        }
+        if (!run)
+        {
+            _shards.Children.Clear();
+            _afterDemo = false;
+            _shownT = double.NaN;
+            if (force && IsLoaded && IsVisible && !ManualClock)
+            {
+                _started = false;
+                Step(0, loop: false);
+            }
+        }
     }
 
     /// <summary>Shows the Shatter (or, `fragments`, the Fragments) effect: closing breaks the
@@ -194,49 +220,61 @@ public sealed class GeniePreview : Grid
     public void PlayShatter(bool fragments, bool join)
     {
         if (!_running) return;
+        StartPieces(fragments, join, (uint)Environment.TickCount & 0xFFFF, _clock.Elapsed.TotalMilliseconds);
+    }
+
+    internal void StartPieces(bool fragments, bool join, uint seed, double now)
+    {
         _shardsBig = fragments;
         _shardsJoin = join;
         (_shardCols, _shardRows) = GenieMath.ShatterGrid(WinW, WinH, fragments);
-        _shardSeed = (uint)Environment.TickCount & 0xFFFF;   // other cracks every time, as on the desktop
+        _shardSeed = seed;
         int count = _shardCols * _shardRows * 2;
-        var uv = new PointCollection(count * 3);
-        var idx = new Int32Collection(count * 3);
-        Span<(double X, double Y)> pos = stackalloc (double, double)[3];
+        _shards.Children.Clear();
+        // Every piece has a different release time. Keep its three vertices and
+        // material alive across frames and reuse the same window image for all.
+        while (_pieces.Count < count)
+        {
+            var mesh = new MeshGeometry3D
+            {
+                Positions = new Point3DCollection { new(), new(), new() },
+                TextureCoordinates = new PointCollection { new(), new(), new() },
+            };
+            var brush = new ImageBrush { ViewportUnits = BrushMappingMode.Absolute };
+            RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+            var material = new DiffuseMaterial(brush);
+            _pieces.Add((mesh, brush, new GeometryModel3D(mesh, material) { BackMaterial = material }));
+        }
         Span<(double U, double V)> tex = stackalloc (double, double)[3];
         for (int i = 0; i < count; i++)
         {
-            GenieMath.ShatterTriangle(i, _shardCols, _shardRows, _shardSeed, 0, _winRect, _shardsBig, ShardImpact, pos, tex);
-            for (int c = 0; c < 3; c++)
-            {
-                uv.Add(new Point(tex[c].U, tex[c].V));
-                idx.Add(i * 3 + c);
-            }
+            var piece = _pieces[i];
+            GenieMath.ShatterUV(i, _shardCols, _shardRows, _shardSeed, tex);
+            for (int c = 0; c < 3; c++) piece.mesh.TextureCoordinates[c] = new Point(tex[c].U, tex[c].V);
+            piece.brush.ImageSource = _texture.ImageSource;
+            _shards.Children.Add(piece.model);
         }
-        uv.Freeze();
-        idx.Freeze();
-        _shards.TextureCoordinates = uv;
-        _shards.TriangleIndices = idx;
-        _shardTexture.ImageSource = _texture.ImageSource;
+        _started = true;
         _afterDemo = false;
-        Enter(Phase.Shattering, _clock.Elapsed.TotalMilliseconds, 0);
+        Enter(Phase.Shattering, now, 0);
+        UpdateShards(join ? 1 : 0);
+        _texture.Opacity = 0;
         _shownT = double.NaN;
     }
 
     private void UpdateShards(double t)
     {
         int count = _shardCols * _shardRows * 2;
-        var pts = new Point3DCollection(count * 3);
         Span<(double X, double Y)> pos = stackalloc (double, double)[3];
         Span<(double U, double V)> tex = stackalloc (double, double)[3];
         for (int i = 0; i < count; i++)
         {
-            GenieMath.ShatterTriangle(i, _shardCols, _shardRows, _shardSeed, t, _winRect, _shardsBig, ShardImpact, pos, tex);
-            for (int c = 0; c < 3; c++) pts.Add(new Point3D(pos[c].X, H - pos[c].Y, 0));
+            var look = GenieMath.ShatterTriangle(i, _shardCols, _shardRows, _shardSeed, t, _winRect,
+                                                _shardsBig, ShardImpact, pos, tex);
+            var piece = _pieces[i];
+            for (int c = 0; c < 3; c++) piece.mesh.Positions[c] = new Point3D(pos[c].X, H - pos[c].Y, 0);
+            piece.brush.Opacity = look.Alpha;
         }
-        pts.Freeze();
-        _shards.Positions = pts;
-        // One material for every shard: the whole set fades (on the desktop each shard does).
-        _shardTexture.Opacity = 1 - Math.Clamp((t - 0.45) / 0.55, 0, 1);
     }
 
     /// <summary>Shows the Zoom effect: opening grows the window out of its taskbar icon (where
@@ -244,6 +282,7 @@ public sealed class GeniePreview : Grid
     public void PlayZoom(bool open)
     {
         if (!_running) return;
+        _shards.Children.Clear();
         _zoomOpen = open;
         double iconY = TaskbarTop + (TaskbarHeight - IconSize) / 2 - 1 + IconSize / 2;
         double cx = open ? _dockX : _winRect.X + 13, cy = open ? iconY : _winRect.Y + 12;
@@ -332,7 +371,7 @@ public sealed class GeniePreview : Grid
                 _shownT = double.NaN;
                 if (p >= 1)
                 {
-                    _shards.Positions = null;
+                    _shards.Children.Clear();
                     if (_shardsJoin)
                     {
                         UpdateMesh(style, 0);
@@ -481,6 +520,7 @@ public sealed class GeniePreview : Grid
         _taskbar.Background = new SolidColorBrush(dark ? Hex("#D9202022") : Hex("#D9F4F4F6"));
         _indicator.Fill = new SolidColorBrush(dark ? Hex("#FFB0B0B5") : Hex("#FF6E6E73"));
         _texture.ImageSource = RenderWindow(dark, CornerRadiusPx * CornerScale, CornerSmoothing / 100);
+        foreach (var piece in _pieces) piece.brush.ImageSource = _texture.ImageSource;
     }
 
     // The miniature is about a quarter of a real window; corners at this scale read like

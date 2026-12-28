@@ -44,7 +44,43 @@ read it.
 
 ## Debugging tips
 
-- `host.log` shows every animation with its frame count and CPU time per frame.
+### Animation diagnostics
+
+For an interactive test desktop, run **one** `MacWin.exe --trace-animations` and select
+custom open, minimize, restore and close animations. Use an empty output directory per run.
+
+```powershell
+python tools/check-animations.py open-close --arch x64 --output build/check-open
+python tools/check-animations.py cycle --rounds 1 --arch x86 --output build/check-cycle
+python tools/check-animations.py rapid --output build/check-rapid
+python tools/check-switching.py --rounds 100 --expect on --interval-ms 90 --wait-focus 5 --output build/check-focus
+./tools/check-snapshots.ps1 -Output build/check-images
+```
+
+The animation checks pair test actions with the host's QPC timestamps and report
+the first successful DXGI Present per request. A missing request fails the default
+check even if the client exited normally. Use `--expect system` only when testing
+with custom animations off. The focus check alternates two visible test clients
+and stops if another program gets focus. It checks foreground changes and
+unexpected lifecycle requests. It does not simulate Alt+Tab or taskbar clicks.
+Displayed frames, image quality and actual display latency still need a separate
+screen recording or compositor trace. The snapshot check requires all settings
+pages, sample dialogs, preview frames, both widget sheets and both island sheets.
+
+- In a traced run, each finished effect also logs a `trace=pacing` record. The
+  interval percentiles use successive successful Present returns for that effect.
+  The first frame has no preceding interval. Ignore records with zero intervals.
+  A nonzero overflow count indicates a truncated sample. The long count covers
+  intervals above 1.5 times the DWM period, or −1 without a valid clock.
+  Use ETW or a display capture to measure actual missed frames. The byte counts
+  describe the swap chain and MSAA textures, excluding snapshots and driver allocations.
+- Compare runs with the same power mode, monitor, refresh rate, DPI, effect, window
+  size, active widgets and workload. Keep the first launch separate from warm runs.
+  Record the build and capture the logs before restarting the host.
+- Settings snapshots include a `pages.json` index. Keep it with the PNGs when
+  preparing README images. The preview recorder supports `--style shatter` and
+  `--style fragments` with a fixed seed for frame comparisons.
+- The normal host log includes elapsed draw time and the first successful Present.
 - The `x64-dev` preset (or `-DCMAKE_CXX_FLAGS=-DMACWIN_DEBUG_LOG`) gives the DLL's `OutputDebugString`
   messages (DebugView).
 - Ctrl+Alt+Shift+F12 quits MacWin at once if something goes wrong while testing.

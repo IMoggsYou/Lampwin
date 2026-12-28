@@ -17,11 +17,13 @@ namespace {
 // Windows.Media.Control as the Windows SDK declares it (winrt/windows.media.control.h,
 // which MinGW doesn't have): each interface up to the last method used here, in the SDK's
 // order, with its IID.
-struct IAsyncOp : IInspectable {   // IAsyncOperation<T>
+template<class T> struct AsyncOp : IInspectable {   // IAsyncOperation<T>
     virtual HRESULT STDMETHODCALLTYPE put_Completed(IUnknown* handler) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_Completed(IUnknown** handler) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetResults(IInspectable** results) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetResults(T* results) = 0;
 };
+using IAsyncOp = AsyncOp<IInspectable*>;
+using BoolOp = AsyncOp<BYTE>;   // the WinRT Boolean ABI is one byte
 
 const IID kManagerStatics = {0x2050c4ee, 0x11a0, 0x57de, {0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45}};
 struct IManagerStatics : IInspectable {
@@ -60,17 +62,17 @@ struct ISession : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE TryGetMediaPropertiesAsync(IAsyncOp** operation) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetTimelineProperties(ITimeline** timeline) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetPlaybackInfo(IPlaybackInfo** info) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryPlayAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryPauseAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryStopAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryRecordAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryFastForwardAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryRewindAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TrySkipNextAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TrySkipPreviousAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryChangeChannelUpAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryChangeChannelDownAsync(IAsyncOp** operation) = 0;
-    virtual HRESULT STDMETHODCALLTYPE TryTogglePlayPauseAsync(IAsyncOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryPlayAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryPauseAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryStopAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryRecordAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryFastForwardAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryRewindAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TrySkipNextAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TrySkipPreviousAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryChangeChannelUpAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryChangeChannelDownAsync(BoolOp** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryTogglePlayPauseAsync(BoolOp** operation) = 0;
 };
 
 const IID kMediaProperties = {0x68856cf6, 0xadb4, 0x54b2, {0xac, 0x16, 0x05, 0x83, 0x79, 0x07, 0xac, 0xb6}};
@@ -104,9 +106,9 @@ std::wstring Take(HSTRING s) {
     return out;
 }
 
-// Waits for an asynchronous call (up to 3 s, or until `stop` is set) and returns its result
-// as the interface `iid`.
-HRESULT Await(IAsyncOp* op, HANDLE stop, const IID& iid, void** out) {
+// Wait only on the media worker. Boolean commands and interface requests
+// have different GetResults signatures, but share IAsyncInfo.
+HRESULT AwaitCompletion(IInspectable* op, HANDLE stop) {
     ComPtr<IAsyncInfo> info;
     if (FAILED(op->QueryInterface(kAsyncInfo, info.put_void()))) return E_NOINTERFACE;
     AsyncStatus status = AsyncStatus::Started;
@@ -117,6 +119,12 @@ HRESULT Await(IAsyncOp* op, HANDLE stop, const IID& iid, void** out) {
         if (status == AsyncStatus::Started) info->Cancel();
         return E_ABORT;
     }
+    return S_OK;
+}
+
+HRESULT Await(IAsyncOp* op, HANDLE stop, const IID& iid, void** out) {
+    HRESULT ready = AwaitCompletion(op, stop);
+    if (FAILED(ready)) return ready;
     ComPtr<IInspectable> result;
     HRESULT hr = op->GetResults(result.put());
     if (FAILED(hr) || !result) return FAILED(hr) ? hr : E_POINTER;
@@ -155,7 +163,10 @@ std::shared_ptr<const std::vector<BYTE>> ReadCover(IMediaProperties* props, HAND
     auto bytes = std::make_shared<std::vector<BYTE>>();
     BYTE chunk[16384];
     ULONG read = 0;
-    while (SUCCEEDED(stream->Read(chunk, sizeof(chunk), &read)) && read > 0) {
+    for (;;) {
+        if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0 ||
+            FAILED(stream->Read(chunk, sizeof(chunk), &read))) return nullptr;
+        if (!read) break;
         bytes->insert(bytes->end(), chunk, chunk + read);
         if (bytes->size() > (8u << 20)) return nullptr;
     }
@@ -236,13 +247,14 @@ ComPtr<ISession> PickSession(IManager* manager, HANDLE stop, bool youtube, ComPt
 // manager should be asked for again. With `details`, the cover (taken over from `last` for
 // the same song) and the timeline too.
 HRESULT ReadSession(IManager* manager, HANDLE stop, bool details, bool youtube, const MediaInfo& last,
-                    MediaInfo* out) {
+                    ISession* previous, CoverRetry& retry, MediaInfo* out, ComPtr<ISession>* selected) {
     *out = MediaInfo();
     ComPtr<IMediaProperties> props;
     HRESULT hr = S_OK;
     ComPtr<ISession> session = PickSession(manager, stop, youtube, &props, &hr);
     if (FAILED(hr)) return hr;
     if (!session || !props) return S_OK;
+    *selected = session;
     HSTRING title = nullptr, artist = nullptr, album = nullptr;
     props->get_Title(&title);
     props->get_Artist(&artist);
@@ -251,7 +263,8 @@ HRESULT ReadSession(IManager* manager, HANDLE stop, bool details, bool youtube, 
     out->artist = Take(artist);
     out->source = SourceOf(session.get());
     // YouTube in a browser: its name rather than the browser's.
-    const MediaKind kind = ClassifyMedia(out->source, out->artist, Take(album));
+    out->album = Take(album);
+    const MediaKind kind = ClassifyMedia(out->source, out->artist, out->album);
     out->app = kind == MediaKind::Video ? std::wstring(L"YouTube") : MediaAppName(out->source);
     out->playing = Status(session.get()) == kPlaying;
     out->present = !out->title.empty();
@@ -266,28 +279,23 @@ HRESULT ReadSession(IManager* manager, HANDLE stop, bool details, bool youtube, 
     } else {
         out->position = out->duration = out->updated = 0;
     }
-    const bool sameSong = last.present && last.title == out->title && last.artist == out->artist &&
-                          last.source == out->source;
-    out->art = sameSong ? last.art : ReadCover(props.get(), stop);
+    const bool sameSong = previous == session.get() && last.SameTrack(*out);
+    out->art = retry.Needed(sameSong, !!last.art, GetTickCount64()) ? ReadCover(props.get(), stop) : last.art;
     return S_OK;
 }
 
-// A button in the island: sent to the session of the app shown. Its answer isn't waited
-// for; the next look at the session tells.
-void SendCommand(IManager* manager, const std::wstring& source, MediaCommand command) {
-    ComPtr<ISessionList> list;
-    UINT32 count = 0;
-    if (source.empty() || FAILED(manager->GetSessions(list.put())) || !list || FAILED(list->get_Size(&count))) return;
-    for (UINT32 i = 0; i < count; ++i) {
-        ComPtr<ISession> session;
-        if (FAILED(list->GetAt(i, session.put())) || !session || SourceOf(session.get()) != source) continue;
-        ComPtr<IAsyncOp> op;
-        HRESULT hr = command == MediaCommand::Next       ? session->TrySkipNextAsync(op.put())
-                     : command == MediaCommand::Previous ? session->TrySkipPreviousAsync(op.put())
-                                                         : session->TryTogglePlayPauseAsync(op.put());
-        if (FAILED(hr)) Log(L"media: a button press didn't reach %ls (0x%08lx)", source.c_str(), (unsigned long)hr);
-        return;
-    }
+// Keep the exact session that supplied the displayed song. A second session
+// with the same AppUserModelId must never receive a stale click.
+void SendCommand(ISession* session, MediaCommand command, HANDLE stop) {
+    ComPtr<BoolOp> op;
+    HRESULT hr = command == MediaCommand::Next       ? session->TrySkipNextAsync(op.put())
+                 : command == MediaCommand::Previous ? session->TrySkipPreviousAsync(op.put())
+                                                     : session->TryTogglePlayPauseAsync(op.put());
+    if (SUCCEEDED(hr)) hr = op ? AwaitCompletion(op.get(), stop) : E_POINTER;
+    BYTE accepted = 0;
+    if (SUCCEEDED(hr)) hr = op->GetResults(&accepted);
+    if (FAILED(hr)) Log(L"media: command did not complete (0x%08lx)", (unsigned long)hr);
+    else if (!accepted) Log(L"media: session declined the command");
 }
 
 const DWORD kEveryMs = 2000;
@@ -374,9 +382,8 @@ void MediaWatcher::SetYouTube(bool youtube) {
     SetEvent(shared_->wake);   // look again at once with the new choice
 }
 
-bool MediaWatcher::Send(MediaCommand command) {
-    if (!thread_.joinable() || !shared_) return false;
-    shared_->command = (int)command;
+bool MediaWatcher::Send(MediaCommand command, const MediaInfo& visible) {
+    if (!thread_.joinable() || !shared_ || !shared_->commands.Push(command, visible)) return false;
     SetEvent(shared_->wake);
     return true;
 }
@@ -396,6 +403,9 @@ void MediaWatcher::Start(HWND target, UINT message, bool details, bool youtube) 
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         {
             ComPtr<IManager> manager;
+            ComPtr<ISession> selected;
+            CoverRetry coverRetry;
+            uint64_t generation = 0;
             MediaInfo last;
             bool first = true, failed = false;
             DWORD wait = 0;
@@ -404,15 +414,18 @@ void MediaWatcher::Start(HWND target, UINT message, bool details, bool youtube) 
                 const DWORD woke = WaitForMultipleObjects(2, events, FALSE, wait);
                 if (woke == WAIT_OBJECT_0) break;
                 wait = kEveryMs;
-                const int command = shared->command.exchange(-1);
-                if (command >= 0 && manager) {
-                    SendCommand(manager.get(), last.source, (MediaCommand)command);
-                    // The app needs a moment before its session tells the new state.
-                    if (WaitForSingleObject(shared->stop, 250) == WAIT_OBJECT_0) break;
+                MediaCommand command;
+                while (shared->commands.Pop(last, &command)) {
+                    if (WaitForSingleObject(shared->stop, 0) == WAIT_OBJECT_0) break;
+                    if (selected) SendCommand(selected.get(), command, shared->stop);
                 }
+                if (WaitForSingleObject(shared->stop, 0) == WAIT_OBJECT_0) break;
                 MediaInfo now;
+                ComPtr<ISession> next;
                 HRESULT hr = manager ? S_OK : OpenManager(shared->stop, &manager);
-                if (SUCCEEDED(hr)) hr = ReadSession(manager.get(), shared->stop, details, shared->youtube, last, &now);
+                if (SUCCEEDED(hr))
+                    hr = ReadSession(manager.get(), shared->stop, details, shared->youtube, last,
+                                     selected.get(), coverRetry, &now, &next);
                 if (hr == E_ABORT && WaitForSingleObject(shared->stop, 0) == WAIT_OBJECT_0) break;
                 if (FAILED(hr)) {
                     if (!failed) Log(L"widgets: Windows' media controls don't answer (0x%08lx)", (unsigned long)hr);
@@ -423,6 +436,9 @@ void MediaWatcher::Start(HWND target, UINT message, bool details, bool youtube) 
                 } else {
                     failed = false;
                 }
+                if (next.get() != selected.get() || now.source != last.source) ++generation;
+                selected = std::move(next);
+                if (details && selected) now.session = generation;
                 if (first || !(now == last)) {
                     first = false;
                     last = now;

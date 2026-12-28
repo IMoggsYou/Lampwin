@@ -4,6 +4,7 @@
 // and Potassiumuncher); see THIRD_PARTY_NOTICES.md.
 
 #include "host/taskbar_locator.h"
+#include <system_error>
 #include <uiautomation.h>
 #include <propsys.h>
 #include <shellapi.h>
@@ -93,9 +94,18 @@ int NameScore(const std::wstring& title, const std::wstring& proc, const std::ws
 }  // namespace
 
 bool TaskbarLocator::Start() {
+    if (thread_.joinable()) return false;
+    stop_ = false;
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!wake_) return false;
     refreshDue_ = GetTickCount64();   // initial scan right away
-    thread_ = std::thread([this] { ThreadMain(); });
+    try {
+        thread_ = std::thread([this] { ThreadMain(); });
+    } catch (const std::system_error&) {
+        CloseHandle(wake_);
+        wake_ = nullptr;
+        return false;
+    }
     return true;
 }
 
@@ -378,6 +388,11 @@ bool TaskbarLocator::TryResolve(HWND hwnd, HMONITOR hMon, const POINT* click, Do
 
 void TaskbarLocator::ResolveAsync(HWND hwnd, HMONITOR hMon, DockTarget fallback, std::function<void(DockTarget)> done) {
     AcquireSRWLockExclusive(&lock_);
+    if (!wake_ || stop_) {
+        ReleaseSRWLockExclusive(&lock_);
+        done(fallback);
+        return;
+    }
     queue_.push_back({hwnd, hMon, fallback, std::move(done)});
     ReleaseSRWLockExclusive(&lock_);
     SetEvent(wake_);
@@ -441,11 +456,14 @@ void TaskbarLocator::ThreadMain() {
         bool haveWork = !queue_.empty();
         ULONGLONG due = refreshDue_;
         ReleaseSRWLockShared(&lock_);
-        if (!haveWork && due) {
+        if (uiaOk && !haveWork && due) {
             ULONGLONG now = GetTickCount64();
             timeout = due > now ? (DWORD)(due - now) : 0;
         }
-        if (!haveWork) WaitForSingleObject(wake_, timeout);
+        if (!haveWork && WaitForSingleObject(wake_, timeout) == WAIT_FAILED) {
+            Log(L"locator: wait failed (%lu)", GetLastError());
+            stop_ = true;
+        }
         if (stop_) break;
 
         std::deque<Request> work;

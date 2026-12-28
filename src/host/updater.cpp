@@ -2,6 +2,7 @@
 // MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
 #include "host/updater.h"
+#include <system_error>
 #include <bcrypt.h>
 #include <stdio.h>
 #include <wctype.h>
@@ -22,9 +23,9 @@ const wchar_t* const kDownloadPrefixes[] = {
     L"https://github.com/IMoggsYou/Lampwin/releases/download/",
 };
 
-bool IsReleaseDownload(const std::wstring& url) {
+bool IsReleaseDownload(const std::wstring& url, const std::wstring& tag, const std::wstring& name) {
     for (const wchar_t* prefix : kDownloadPrefixes) {
-        if (url.rfind(prefix, 0) == 0) return true;
+        if (url == prefix + tag + L"/" + name) return true;
     }
     return false;
 }
@@ -65,11 +66,18 @@ bool IsSafeFileName(const std::wstring& name) {
 }
 
 bool IsVersion(const std::wstring& v) {
-    if (v.empty() || !iswdigit(v[0]) || v.size() > 32) return false;
-    for (wchar_t c : v) {
-        if (!iswalnum(c) && c != L'.' && c != L'-') return false;
+    size_t i = 0;
+    for (int field = 0; field < 3; ++field) {
+        if (field && (i == v.size() || v[i++] != L'.')) return false;
+        size_t start = i;
+        unsigned value = 0;
+        while (i < v.size() && v[i] >= L'0' && v[i] <= L'9') {
+            value = value * 10 + (v[i++] - L'0');
+            if (value > 65535) return false;
+        }
+        if (i == start || (i - start > 1 && v[start] == L'0')) return false;
     }
-    return true;
+    return i == v.size();
 }
 
 std::wstring NowIso(ULONGLONG* filetime) {
@@ -108,7 +116,7 @@ ULONGLONG NowFiletime() {
 // One HTTPS GET. The body goes to `body` (up to `cap` bytes) or, with `file`, to that
 // file. Redirects are followed (GitHub sends downloads to its CDN); the host the data
 // finally came from must be trusted.
-bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file, volatile bool* stop,
+bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file, const std::atomic<bool>* stop,
              DWORD* statusOut) {
     URL_COMPONENTS uc = {sizeof(uc)};
     wchar_t host[256] = L"", path[2048] = L"";
@@ -202,8 +210,7 @@ bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file
     return ok;
 }
 
-bool Sha256File(const std::wstring& path, std::wstring* hex) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+bool Sha256File(HANDLE f, std::wstring* hex) {
     if (f == INVALID_HANDLE_VALUE) return false;
     BCRYPT_ALG_HANDLE alg = nullptr;
     BCRYPT_HASH_HANDLE hash = nullptr;
@@ -220,7 +227,6 @@ bool Sha256File(const std::wstring& path, std::wstring* hex) {
     ok = ok && BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0));
     if (hash) BCryptDestroyHash(hash);
     if (alg) BCryptCloseAlgorithmProvider(alg, 0);
-    CloseHandle(f);
     if (!ok) return false;
     hex->clear();
     for (unsigned char b : digest) {
@@ -246,6 +252,20 @@ std::wstring StatePath() {
 // ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
+
+bool MayInstallUpdate(const std::wstring& version, const std::wstring& requested, bool check, bool automatic) {
+    return !version.empty() && (requested.empty() ? check && automatic : version == requested);
+}
+
+std::wstring RestartUpdateStatus(const std::wstring& status, const std::wstring& from, const std::wstring& to,
+                                 const std::wstring& current, bool checked) {
+    if (status == L"installing") {
+        return IsVersion(from) && IsVersion(to) && to == current && CompareVersions(from, current) < 0
+                   ? L"upToDate" : L"failedInstall";
+    }
+    if (status == L"failedInstall" || status == L"downloading") return L"failedInstall";
+    return checked && status == L"upToDate" ? L"upToDate" : L"idle";
+}
 
 int CompareVersions(const std::wstring& a, const std::wstring& b) {
     auto parts = [](const std::wstring& v, unsigned out[4], bool* pre) {
@@ -308,16 +328,21 @@ bool ParseLatestRelease(const std::wstring& text, Release* out) {
         if (notes.size() > kMaxNotesChars) notes.resize(kMaxNotesChars);
         r.notes = notes;
     }
+    const std::wstring installerName = L"MacWinSetup-" + r.version + L".exe";
     for (const json::Value& asset : assets->items) {
         const json::Value* name = asset.Get(L"name");
         const json::Value* url = asset.Get(L"browser_download_url");
         if (!name || name->type != json::Value::String || !url || url->type != json::Value::String) continue;
-        if (!IsReleaseDownload(url->str) || !IsSafeFileName(name->str)) continue;
+        if (!IsSafeFileName(name->str)) continue;
         std::wstring lower = Lower(name->str);
         if (lower == L"sha256sums.txt") {
+            if (!r.sumsUrl.empty() || name->str != L"SHA256SUMS.txt" ||
+                !IsReleaseDownload(url->str, tag->str, name->str)) return false;
             r.sumsUrl = url->str;
         } else if (lower.rfind(L"macwinsetup-", 0) == 0 && lower.size() > 4 &&
                    lower.compare(lower.size() - 4, 4, L".exe") == 0) {
+            if (!r.installerUrl.empty() || name->str != installerName ||
+                !IsReleaseDownload(url->str, tag->str, name->str)) return false;
             r.installerName = name->str;
             r.installerUrl = url->str;
         }
@@ -328,7 +353,7 @@ bool ParseLatestRelease(const std::wstring& text, Release* out) {
 }
 
 std::wstring FindSha256(const std::string& sums, const std::wstring& fileName) {
-    std::wstring text = Widen(sums), want = Lower(fileName);
+    std::wstring text = Widen(sums), want = Lower(fileName), result;
     size_t pos = 0;
     while (pos < text.size()) {
         size_t end = text.find(L'\n', pos);
@@ -342,9 +367,10 @@ std::wstring FindSha256(const std::string& sums, const std::wstring& fileName) {
         if (name == std::wstring::npos || Lower(line.substr(name)) != want) continue;
         bool hex = true;
         for (wchar_t c : hash) hex = hex && iswxdigit(c);
-        if (hex) return hash;
+        if (!hex || !result.empty() || line[64] != L' ') return L"";
+        result = hash;
     }
-    return L"";
+    return result;
 }
 
 bool IsTrustedDownloadHost(const std::wstring& rawHost) {
@@ -359,6 +385,8 @@ bool IsTrustedDownloadHost(const std::wstring& rawHost) {
 // ---------------------------------------------------------------------------
 
 void Updater::Start(HWND notify, UINT msg) {
+    if (thread_.joinable()) return;
+    stop_ = false;
     notify_ = notify;
     msg_ = msg;
     LoadState();
@@ -366,7 +394,17 @@ void Updater::Start(HWND notify, UINT msg) {
     // "checking": the settings window shows what is true now.
     SaveState();
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    thread_ = std::thread([this] { ThreadMain(); });
+    if (wake_) {
+        try {
+            thread_ = std::thread([this] { ThreadMain(); });
+            return;
+        } catch (const std::system_error&) {
+            CloseHandle(wake_);
+            wake_ = nullptr;
+        }
+    }
+    Log(L"update: worker unavailable");
+    SetStatus(L"failed");
 }
 
 void Updater::Stop() {
@@ -374,11 +412,16 @@ void Updater::Stop() {
     stop_ = true;
     SetEvent(wake_);
     thread_.join();   // a download notices stop_ between 64 KB chunks
+    ReleaseInstaller(false);
     CloseHandle(wake_);
     wake_ = nullptr;
 }
 
 void Updater::Check(bool manual) {
+    if (!wake_ || stop_) {
+        if (manual) SetStatus(L"failed");
+        return;
+    }
     if (!manual) {
         AcquireSRWLockShared(&lock_);
         ULONGLONG last = lastCheckFiletime_;
@@ -386,11 +429,21 @@ void Updater::Check(bool manual) {
         ULONGLONG now = NowFiletime();
         if (last && now > last && (now - last) / 10000 < kCheckIntervalMs) return;
     }
-    InterlockedExchange(&wantCheck_, manual ? 2 : 1);
+    if (manual) InterlockedExchange(&wantCheck_, 2);
+    else InterlockedCompareExchange(&wantCheck_, 1, 0);
     SetEvent(wake_);
 }
 
 void Updater::Download() {
+    if (!wake_ || stop_) {
+        SetFailed();
+        return;
+    }
+    AcquireSRWLockExclusive(&lock_);
+    bool ready = (status_ == L"available" || status_ == L"failedInstall") && !available_.version.empty();
+    if (ready) status_ = L"downloading";
+    ReleaseSRWLockExclusive(&lock_);
+    if (!ready) return;
     InterlockedExchange(&wantDownload_, 1);
     SetEvent(wake_);
 }
@@ -414,6 +467,16 @@ std::wstring Updater::InstallerPath() {
     std::wstring p = installerPath_;
     ReleaseSRWLockShared(&lock_);
     return p;
+}
+
+void Updater::ReleaseInstaller(bool deferred) {
+    AcquireSRWLockExclusive(&lock_);
+    HANDLE file = verifiedFile_;
+    verifiedFile_ = INVALID_HANDLE_VALUE;
+    installerPath_.clear();
+    ReleaseSRWLockExclusive(&lock_);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (deferred) SetStatus(L"available", false);
 }
 
 bool Updater::ShouldNotify() {
@@ -443,7 +506,12 @@ void Updater::SetFailed() {
 
 void Updater::ThreadMain() {
     while (!stop_) {
-        WaitForSingleObject(wake_, INFINITE);
+        if (WaitForSingleObject(wake_, INFINITE) != WAIT_OBJECT_0) {
+            Log(L"update: wait failed (%lu)", GetLastError());
+            stop_ = true;
+            SetStatus(L"failed");
+            break;
+        }
         if (stop_) break;
         if (LONG check = InterlockedExchange(&wantCheck_, 0)) DoCheck(check == 2);
         if (InterlockedExchange(&wantDownload_, 0)) DoDownload();
@@ -462,12 +530,14 @@ std::wstring CheckOutcome(bool fetched, unsigned long http, bool parsed, bool ne
 }
 
 void Updater::DoCheck(bool manual) {
-    std::wstring before = Status();
-    if (before == L"downloading" || before == L"installing") {
-        Log(L"update: check skipped, the update is still %ls", before.c_str());
-        return;
-    }
-    SetStatus(L"checking", manual);
+    AcquireSRWLockExclusive(&lock_);
+    std::wstring before = status_;
+    const bool busy = before == L"downloading" || before == L"installing";
+    if (!busy) status_ = L"checking";
+    ReleaseSRWLockExclusive(&lock_);
+    if (busy) return;
+    SaveState();
+    if (manual && notify_) PostMessageW(notify_, msg_, kStateChanged, 0);
     std::string body;
     DWORD http = 0;
     Release rel;
@@ -481,14 +551,20 @@ void Updater::DoCheck(bool manual) {
         else if (http == 404) Log(L"update: nothing released yet");
         else Log(L"update: check failed (HTTP %lu, error %lu)", http, err);
     }
-    if (status == L"available" || status == L"upToDate") {
+    const bool fresh = parsed || http == 404;
+    if (fresh) {
         AcquireSRWLockExclusive(&lock_);
         lastCheck_ = NowIso(&lastCheckFiletime_);
         available_ = newer ? rel : Release();
         ReleaseSRWLockExclusive(&lock_);
         Log(L"update: latest %ls, this is %ls", parsed ? rel.version.c_str() : L"-", MACWIN_VERSION_W);
     }
-    SetStatus(status);
+    if (newer && before == L"failedInstall" && !manual) {
+        // Make retry available without automatically repeating a failed installation at logon.
+        SetStatus(L"failedInstall");
+    } else {
+        SetStatus(status, fresh || manual);
+    }
 }
 
 void Updater::DoDownload() {
@@ -506,32 +582,45 @@ void Updater::DoDownload() {
     }
 
     std::wstring dir = UpdatesDir();
-    // Old downloads go first.
+    // Only our completed or partial downloads are disposable. Preserve installer
+    // diagnostics and unrelated files in this directory.
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
     if (find != INVALID_HANDLE_VALUE) {
         do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+            if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            std::wstring name = fd.cFileName;
+            const std::wstring prefix = L"MacWinSetup-";
+            if (name.ends_with(L".part")) name.resize(name.size() - 5);
+            if (name.starts_with(prefix) && name.ends_with(L".exe") &&
+                IsVersion(name.substr(prefix.size(), name.size() - prefix.size() - 4)))
+                DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
         } while (FindNextFileW(find, &fd));
         FindClose(find);
     }
     std::wstring path = dir + L"\\" + rel.installerName;
     std::wstring partial = path + L".part";
-    HANDLE file = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = CreateFileW(partial.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
     bool ok = file != INVALID_HANDLE_VALUE &&
               HttpGet(rel.installerUrl, kMaxInstallerBytes, nullptr, file, &stop_, nullptr);
+    std::wstring got;
+    ok = ok && !stop_ && SetFilePointerEx(file, {}, nullptr, FILE_BEGIN) && Sha256File(file, &got) && got == want;
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
 
-    std::wstring got;
-    ok = ok && Sha256File(partial, &got);
+    // Keep a read-only sharing handle on the exact bytes that will be launched.
+    bool moved = ok && !stop_ && MoveFileExW(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    HANDLE guard = moved ? CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)
+                         : INVALID_HANDLE_VALUE;
+    ok = Sha256File(guard, &got);
     if (ok && got != want) {
         Log(L"update: SHA-256 mismatch for %ls (%ls, expected %ls)", rel.installerName.c_str(), got.c_str(),
             want.c_str());
         ok = false;
     }
-    ok = ok && MoveFileExW(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
-    if (!ok) {
-        DeleteFileW(partial.c_str());
+    if (!ok || stop_) {
+        if (guard != INVALID_HANDLE_VALUE) CloseHandle(guard);
+        if (file != INVALID_HANDLE_VALUE) DeleteFileW(moved ? path.c_str() : partial.c_str());
         if (!stop_) Log(L"update: download of %ls failed", rel.installerName.c_str());
         SetStatus(L"failedInstall");
         return;
@@ -539,8 +628,12 @@ void Updater::DoDownload() {
     Log(L"update: %ls downloaded and verified", rel.installerName.c_str());
     AcquireSRWLockExclusive(&lock_);
     installerPath_ = path;
+    verifiedFile_ = guard;
     ReleaseSRWLockExclusive(&lock_);
-    if (notify_) PostMessageW(notify_, msg_, kInstallerReady, 0);
+    if (!notify_ || !PostMessageW(notify_, msg_, kInstallerReady, 0)) {
+        ReleaseInstaller(false);
+        SetFailed();
+    }
 }
 
 void Updater::SetStatus(const std::wstring& status, bool notify) {
@@ -573,14 +666,15 @@ void Updater::LoadState() {
     notifiedVersion_ = str(L"notifiedVersion");
     // Just updated: the installer ran and this is the version it installed.
     std::wstring from = str(L"installingFrom"), to = str(L"installingTo");
-    if (str(L"status") == L"installing" && !to.empty() && CompareVersions(to, MACWIN_VERSION_W) == 0 &&
-        CompareVersions(from, MACWIN_VERSION_W) < 0) {
-        updatedFrom_ = from;
-    }
-    status_ = lastCheck_.empty() ? L"idle" : L"upToDate";   // the next check says more
+    const auto previous = str(L"status");
+    status_ = RestartUpdateStatus(previous, from, to, MACWIN_VERSION_W, lastCheckFiletime_ != 0);
+    if (previous == L"installing" && status_ == L"upToDate") updatedFrom_ = from;
+    if (status_ == L"idle" || status_ == L"failedInstall") lastCheckFiletime_ = 0;
 }
 
 void Updater::SaveState() {
+    static SRWLOCK fileLock = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&fileLock);   // order snapshots as well as file replacement
     AcquireSRWLockShared(&lock_);
     std::wstring t = L"{\n";
     t += L"  \"status\": " + json::Quote(status_) + L",\n";
@@ -599,14 +693,17 @@ void Updater::SaveState() {
 
     std::string bytes = Narrow(t);
     std::wstring path = StatePath(), tmp = path + L".tmp";
-    static SRWLOCK fileLock = SRWLOCK_INIT;   // both threads save
-    AcquireSRWLockExclusive(&fileLock);
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f != INVALID_HANDLE_VALUE) {
         DWORD written = 0;
         bool ok = WriteFile(f, bytes.data(), (DWORD)bytes.size(), &written, nullptr) && written == bytes.size();
         CloseHandle(f);
-        if (ok) MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            Log(L"update: state write failed (%lu)", GetLastError());
+            DeleteFileW(tmp.c_str());
+        }
+    } else {
+        Log(L"update: cannot save state (%lu)", GetLastError());
     }
     ReleaseSRWLockExclusive(&fileLock);
 }

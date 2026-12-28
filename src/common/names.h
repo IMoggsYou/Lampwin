@@ -25,6 +25,8 @@
 // Exists while the 64-bit DLL animates the windows of process %lu itself (host instance,
 // pid): other processes then hand a minimize of its windows over to it.
 #define MACWIN_ACTIVE_FMT         L"Local\\MacWin_" MACWIN_NS L"Active_v1_%08X_%lu"
+// Separate from the minimize hand-off marker. The helper only covers selected threads.
+#define MACWIN_ACTIVE32_FMT       L"Local\\MacWin_" MACWIN_NS L"Active32_v1_%08X_%lu"
 
 #define MACWIN_HOST_WNDCLASS      L"MacWinHost_" MACWIN_NS L"v1"
 #define MACWIN_GHOST_WNDCLASS     L"MacWinGhost_v1"
@@ -33,6 +35,8 @@
 // Posted to top-level windows: wParam 0 = re-cut the corners to the current settings,
 // 1 = remove MacWin's corners. The hook DLL answers it in DefWindowProc.
 #define MACWIN_CORNERS_MESSAGE    L"MacWin_" MACWIN_NS L"Corners_v1"          // RegisterWindowMessage
+// Window property, never a pointer. Radius in window pixels, then smoothing (low byte).
+#define MACWIN_REGION_PROP        L"MacWin_" MACWIN_NS L"Region_v1"
 // Shows (or hides) the window overview; `MacWin.exe --overview` posts it, so a mouse button
 // or a shortcut of another program can open the overview.
 #define MACWIN_OVERVIEW_MESSAGE   L"MacWin_" MACWIN_NS L"Overview_v1"         // RegisterWindowMessage

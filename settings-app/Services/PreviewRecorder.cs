@@ -10,7 +10,7 @@ using MacWin.Settings.Controls;
 namespace MacWin.Settings;
 
 /// <summary>
-/// --record-preview &lt;dir&gt; [--style modern|classic|scale]: renders the settings window's
+/// --record-preview &lt;dir&gt; [--style modern|classic|scale|shatter|fragments]: renders the settings window's
 /// live preview, frame by frame on its own clock, to frame0000.png, frame0001.png, ...
 /// (30 per second, two genie loops). tools/media/make-gif.ps1 turns them into
 /// docs/media/demo.gif.
@@ -22,7 +22,7 @@ internal static class PreviewRecorder
     // One loop: shown 1.2 s, minimize, hidden 0.75 s, restore. Two loops and a little rest.
     private const double LengthMs = 2 * (1200 + DurationMs + 750 + DurationMs) + 600;
 
-    public static void Run(string dir, int style)
+    public static void Run(string dir, string style)
     {
         Directory.CreateDirectory(dir);
         var preview = new GeniePreview
@@ -31,7 +31,8 @@ internal static class PreviewRecorder
             Height = Height,
             ManualClock = true,
             DurationMs = DurationMs,
-            GenieStyle = style,
+            GenieStyle = Math.Max(0, Array.IndexOf(SettingsModel.StyleNames, style)),
+            CloseDurationMs = DurationMs,
             Tiles = 32,
             CornerRadiusPx = 15,
             CornerSmoothing = 100,
@@ -40,9 +41,11 @@ internal static class PreviewRecorder
         preview.Arrange(new Rect(0, 0, Width, Height));
         preview.UpdateLayout();
 
-        int frames = (int)(LengthMs / 1000 * Fps);
+        bool pieces = style is "shatter" or "fragments";
+        int frames = pieces ? 30 : (int)(LengthMs / 1000 * Fps);
         for (int i = 0; i < frames; i++)
         {
+            if (pieces && i == 2) preview.StartPieces(style == "fragments", false, 31415, i * 1000 / Fps);
             preview.RenderFrame(i * 1000 / Fps);
             preview.UpdateLayout();
             var bmp = new RenderTargetBitmap((int)(Width * Scale), (int)(Height * Scale), 96 * Scale, 96 * Scale,

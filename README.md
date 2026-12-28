@@ -38,12 +38,13 @@ little quieter about your data. Light, free and open source.
 - 🪟 **Opening and closing** with the genie, from and into the program's taskbar icon, or
   with **Zoom** (out of the place you clicked), **Shatter** or **Fragments** (the window
   breaks into glass pieces that tumble away in 3D).
-- ↩️ **Reversible mid-flight** — click again while it is still moving and the genie turns
-  around from exactly where it is. Win+D animates every window at once. With Windows'
-  *Animation effects* turned off, Lampwin stays still too.
-- ⬛ **Smooth corners** — every program's windows get Windows' own anti-aliased rounding,
-  also the windows Windows leaves square, and a switch for the thin border around windows.
-  The macOS squircle with any radius is used for the animation and the settings window.
+- **Switching between open windows** briefly highlights the active window's edge.
+  This option has its own switch under **Animations** and follows Windows' motion preference.
+- **Reversible animations** let the genie turn around during a minimize or restore.
+  Win+D can animate several supported windows at once.
+- ⬛ **Window corners** — choose the macOS squircle or Windows rounding and adjust the
+  radius in settings. Custom frames can use the full shape. Windows with a detected
+  system backdrop keep native rounding to preserve their material. You can also hide the thin border.
 - 🗓️ **Desktop widgets** — a clock, a calendar, the weather, system gauges, the battery,
   the network's speed, a note, a photo, a countdown to a day of your choice and what's
   playing now, light or dark. They
@@ -80,12 +81,12 @@ little quieter about your data. Light, free and open source.
 - 🌍 **11 languages**, picked automatically from Windows (see [Languages](#languages)).
 - 🔄 **Automatic updates** from GitHub, verified with SHA-256 — installed in the background,
   or offered with a short "what's new" when you open the settings.
-- 🚀 **Starts with Windows**, sits in the notification area, uses no CPU while idle.
+- **Optional startup with Windows** and a notification area menu.
 - 🛡️ **Safe by design** — stays out of system processes and anti-cheat games, falls back
   to the normal Windows animation whenever anything goes wrong, and
   **Ctrl+Alt+Shift+F12** turns it off instantly.
-- 🖥️ **Any PC with Windows 11** — AMD, Intel and NVIDIA graphics, or none at all (it then
-  draws on the CPU). 32-bit apps and apps running as administrator are animated too.
+- **Windows 11 x64** with Direct3D 11 or software rendering. A 32-bit helper supports
+  older apps and may miss the first window at launch. Elevated windows require the installed host.
 
 ## Screenshots
 
@@ -157,21 +158,15 @@ Spotted a clumsy translation? Native speakers are very welcome to fix it — see
 
 ## Light on your PC
 
-Measured on Windows 11 with an NVIDIA GeForce RTX 2070, MacWin 1.0.0, idle for 30 seconds:
+The renderer sleeps when there are no animations or graphics recovery tasks.
+The tray host still checks for games and updates. Optional features have different costs.
+A clock with a second hand redraws once per second. The island reads media sessions while
+its music feature is enabled. GPU memory includes the last window snapshots and reusable
+drawing surfaces.
 
-| Process | CPU while idle | Memory |
-| --- | --- | --- |
-| `MacWin.exe` (tray, renderer) | 0 ms | ~52 MB (mostly the GPU driver) |
-| `MacWinHelper32.exe` (32-bit apps) | 0 ms | ~9 MB |
-| `MacWinHook64.dll` in each app | — | ~340 KB image |
-
-Nothing runs between animations: no polling, no timers. A genie frame takes about
-0.3 ms of CPU.
-
-Desktop widgets cost nothing until you add one. A widget is redrawn only when something on
-it changes — once a minute, every two seconds for the system gauges, every second for a
-clock with a second hand (about 0.4 ms of CPU per tick, only the hands are drawn again) —
-and not at all while the screen is off, the PC is locked or a full-screen game is running.
+For a reproducible measurement, record the build, display mode and active features.
+[The test instructions](docs/BUILDING.md#animation-diagnostics) distinguish time to the
+first submitted frame from the time between submissions and actual display timing.
 
 ## Privacy
 
@@ -228,9 +223,9 @@ sign-in.
 <details>
 <summary><b>Why do File Explorer and Notepad keep the Windows 11 corners?</b></summary>
 
-Windows draws the title bar of these programs itself, and it breaks when their shape is
-changed. So every program keeps Windows' rounded corners; Lampwin gives the squircle to the
-genie and to its own settings window.
+Changing the shape of a window with a system title bar can break its caption buttons.
+Lampwin leaves those windows to Windows, along with windows that need a system backdrop
+like Mica or Acrylic. This keeps the background intact in ChatGPT and Codex.
 </details>
 
 <details>
