@@ -170,6 +170,17 @@ jobs:
           }
           exit $LASTEXITCODE
 
+      - name: Stress minimize and restore across two simultaneous clients
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 18
+        shell: pwsh
+        env:
+          LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $bin = (Resolve-Path 'build/x64/bin').Path
+          & 'build/x64/tests/MacWinRenderCycles.exe' "$bin/MacWinTestWindow.exe" "$bin/MacWinTestWindow32.exe"
+          exit $LASTEXITCODE
+
       - name: Restore interrupted installer payloads in isolation
         if: "!cancelled() && steps.installer.outcome == 'success'"
         timeout-minutes: 5

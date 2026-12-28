@@ -129,6 +129,14 @@ percentiles describe that worker only. This isolates notification timing.
 The probe cannot establish when the x86 helper is ready, when an animation
 request reaches the host, or when DWM displays the first frame.
 
+The manual stress test minimizes and restores a real x86 and x64 test
+window 500 times each. For each pair, the production renderer takes two
+jobs with synthetic textures and fixed dock targets. It must present each
+one, store the minimize snapshot, consume it on restore, then release the
+window. The observer checks actual window states and reports handle counts.
+These are accelerated 80 ms animations. The test isolates the renderer and
+Windows state changes from the hook, IPC, capture and taskbar lookup.
+
 For an interactive test desktop, run **one** `MacWin.exe --trace-animations` and select
 custom open, minimize, restore and close animations. Use an empty output directory per run.
 
