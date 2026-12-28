@@ -199,7 +199,7 @@ if(MACWIN_BITS EQUAL 64)
                  src/host/widgets/widget_config.cpp src/host/widgets/widget_layout.cpp
                  src/host/render/genie_effect.cpp src/host/desktop/sun.cpp)
   target_include_directories(MacWinTests PRIVATE src ${CMAKE_BINARY_DIR}/gen)
-  target_compile_definitions(MacWinTests PRIVATE MACWIN_SETTINGS_TEST)
+  target_compile_definitions(MacWinTests PRIVATE MACWIN_SETTINGS_TEST MACWIN_UPDATE_TEST)
   target_link_options(MacWinTests PRIVATE -municode)
   target_link_libraries(MacWinTests PRIVATE winhttp bcrypt shell32 ole32 runtimeobject shcore)
   set_target_properties(MacWinTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)

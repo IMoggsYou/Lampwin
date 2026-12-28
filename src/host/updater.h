@@ -76,6 +76,7 @@ private:
     UINT msg_ = 0;
     std::thread thread_;
     HANDLE wake_ = nullptr;
+    HANDLE cancel_ = nullptr;
     std::wstring statePath_;
     std::atomic<HANDLE> installer_{nullptr};
     std::atomic<bool> stop_{false};

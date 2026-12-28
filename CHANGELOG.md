@@ -36,6 +36,8 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ### Fixed
 
+- Quitting Lampwin can cancel an update check or download without waiting for
+  the remote server to respond.
 - If an update exits before Lampwin can restart, Settings reports the failure
   and lets you retry. Setup only launches when Lampwin can save the update state.
 - Setup checks whether the settings window can load .NET and keeps your

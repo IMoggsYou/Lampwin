@@ -10,6 +10,7 @@
 #include <vector>
 #include "host/json.h"
 #include "host/log.h"
+#include "host/update_transfer.h"
 #include "version.h"
 
 namespace {
@@ -116,8 +117,8 @@ ULONGLONG NowFiletime() {
 // One HTTPS GET. The body goes to `body` (up to `cap` bytes) or, with `file`, to that
 // file. Redirects are followed (GitHub sends downloads to its CDN); the host the data
 // finally came from must be trusted.
-bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file, const std::atomic<bool>* stop,
-             DWORD* statusOut) {
+bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file, HANDLE cancel, DWORD* statusOut) {
+    if (WaitForSingleObject(cancel, 0) != WAIT_TIMEOUT) return false;
     URL_COMPONENTS uc = {sizeof(uc)};
     wchar_t host[256] = L"", path[2048] = L"";
     uc.lpszHostName = host;
@@ -130,10 +131,10 @@ bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file
     }
 
     HINTERNET session = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                    WINHTTP_NO_PROXY_BYPASS, 0);
+                                    WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     if (!session) {
         session = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                              WINHTTP_NO_PROXY_BYPASS, 0);
+                              WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     }
     if (!session) return false;
     DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
@@ -154,8 +155,12 @@ bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file
         WinHttpAddRequestHeaders(request, L"Accept: application/vnd.github+json, application/octet-stream",
                                  (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
         DWORD status = 0, size = sizeof(status);
-        if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        auto* transfer = UpdateTransfer::Attach(request);
+        if (transfer && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA,
+                                           0, 0, reinterpret_cast<DWORD_PTR>(transfer)) &&
+            transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE) &&
             WinHttpReceiveResponse(request, nullptr) &&
+            transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE) &&
             WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX)) {
             if (statusOut) *statusOut = status;
@@ -170,43 +175,46 @@ bool HttpGet(const std::wstring& url, size_t cap, std::string* body, HANDLE file
                            WinHttpCrackUrl(finalUrl, 0, 0, &fc) && fc.nScheme == INTERNET_SCHEME_HTTPS &&
                            IsTrustedDownloadHost(finalHost);
             if (status == 200 && trusted) {
-                ok = true;
+                DWORD expected = 0, length = sizeof(expected);
+                bool known = WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                                 WINHTTP_HEADER_NAME_BY_INDEX, &expected, &length, WINHTTP_NO_HEADER_INDEX);
+                ok = known ? expected <= cap : GetLastError() == ERROR_WINHTTP_HEADER_NOT_FOUND;
                 size_t total = 0;
-                std::vector<char> chunk(64 * 1024);
-                for (;;) {
-                    if (stop && *stop) {
+                while (ok) {
+                    if (WaitForSingleObject(cancel, 0) != WAIT_TIMEOUT ||
+                        !WinHttpReadData(request, transfer->buffer, sizeof(transfer->buffer), nullptr) ||
+                        !transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE)) {
                         ok = false;
                         break;
                     }
-                    DWORD read = 0;
-                    if (!WinHttpReadData(request, chunk.data(), (DWORD)chunk.size(), &read)) {
-                        ok = false;
-                        break;
-                    }
+                    DWORD read = transfer->bytes;
                     if (read == 0) break;
                     total += read;
-                    if (total > cap) {
+                    if (total > cap || (known && total > expected)) {
                         ok = false;
                         break;
                     }
                     if (file) {
                         DWORD written = 0;
-                        if (!WriteFile(file, chunk.data(), read, &written, nullptr) || written != read) {
+                        if (!WriteFile(file, transfer->buffer, read, &written, nullptr) || written != read) {
                             ok = false;
                             break;
                         }
                     } else {
-                        body->append(chunk.data(), read);
+                        body->append(transfer->buffer, read);
                     }
                 }
+                if (known && total != expected) ok = false;
             } else if (!trusted) {
                 Log(L"update: refused data from %ls", finalUrl);
             }
         }
     }
+    DWORD error = ok ? ERROR_SUCCESS : GetLastError();
     if (request) WinHttpCloseHandle(request);
     if (connect) WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
+    SetLastError(error);
     return ok;
 }
 
@@ -248,6 +256,34 @@ std::wstring StatePath() {
 }
 
 }  // namespace
+
+#ifdef MACWIN_UPDATE_TEST
+// The manual Build workflow exercises the public release read path in isolation.
+// The caller supplies a delete-on-close temporary file. No installer is launched.
+bool TestPublishedRelease(HANDLE file, HANDLE cancel) {
+    std::string body, sums;
+    Release rel;
+    DWORD status = 0;
+    if (!HttpGet(kLatestReleaseUrl, kMaxApiBytes, &body, nullptr, cancel, &status) ||
+        !ParseLatestRelease(Widen(body), &rel)) {
+        printf("Release metadata unavailable or invalid (HTTP %lu, error %lu)\n", status, GetLastError());
+        return false;
+    }
+    if (!HttpGet(rel.sumsUrl, 64 * 1024, &sums, nullptr, cancel, &status)) {
+        printf("Checksum download failed (HTTP %lu, error %lu)\n", status, GetLastError());
+        return false;
+    }
+    auto expected = FindSha256(sums, rel.installerName);
+    std::wstring actual;
+    if (expected.empty() || !HttpGet(rel.installerUrl, kMaxInstallerBytes, nullptr, file, cancel, &status) ||
+        !SetFilePointerEx(file, {}, nullptr, FILE_BEGIN) || !Sha256File(file, &actual) || actual != expected) {
+        printf("Installer transfer or verification failed (HTTP %lu, error %lu)\n", status, GetLastError());
+        return false;
+    }
+    printf("Verified public Lampwin %ls through the updater without running the installer.\n", rel.version.c_str());
+    return true;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Pure helpers
@@ -395,15 +431,18 @@ void Updater::Start(HWND notify, UINT msg, const std::wstring& statePath) {
     // "checking": the settings window shows what is true now.
     SaveState();
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (wake_) {
+    cancel_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (wake_ && cancel_) {
         try {
             thread_ = std::thread([this] { ThreadMain(); });
             return;
         } catch (const std::system_error&) {
-            CloseHandle(wake_);
-            wake_ = nullptr;
+            // Release both events through the common failure path.
         }
     }
+    if (wake_) CloseHandle(wake_);
+    if (cancel_) CloseHandle(cancel_);
+    wake_ = cancel_ = nullptr;
     Log(L"update: worker unavailable");
     SetStatus(L"failed");
 }
@@ -411,14 +450,16 @@ void Updater::Start(HWND notify, UINT msg, const std::wstring& statePath) {
 void Updater::Stop() {
     if (!thread_.joinable()) return;
     stop_ = true;
+    SetEvent(cancel_);
     SetEvent(wake_);
-    thread_.join();   // a download notices stop_ between 64 KB chunks
+    thread_.join();
     // Setup normally waits for this process to exit before replacing the files.
     // Never join the installer or report that normal shutdown as a failed update.
     if (HANDLE process = installer_.exchange(nullptr)) CloseHandle(process);
     ReleaseInstaller(false);
     CloseHandle(wake_);
-    wake_ = nullptr;
+    CloseHandle(cancel_);
+    wake_ = cancel_ = nullptr;
 }
 
 void Updater::Check(bool manual) {
@@ -579,7 +620,7 @@ void Updater::DoCheck(bool manual) {
     std::string body;
     DWORD http = 0;
     Release rel;
-    bool ok = HttpGet(kLatestReleaseUrl, kMaxApiBytes, &body, nullptr, &stop_, &http);
+    bool ok = HttpGet(kLatestReleaseUrl, kMaxApiBytes, &body, nullptr, cancel_, &http);
     DWORD err = ok ? 0 : GetLastError();
     bool parsed = ok && ParseLatestRelease(Widen(body), &rel);
     bool newer = parsed && CompareVersions(rel.version, MACWIN_VERSION_W) > 0;
@@ -612,7 +653,7 @@ void Updater::DoDownload() {
 
     std::string sums;
     std::wstring want;
-    if (HttpGet(rel.sumsUrl, 64 * 1024, &sums, nullptr, &stop_, nullptr)) want = FindSha256(sums, rel.installerName);
+    if (HttpGet(rel.sumsUrl, 64 * 1024, &sums, nullptr, cancel_, nullptr)) want = FindSha256(sums, rel.installerName);
     if (want.empty()) {
         Log(L"update: no SHA-256 for %ls in SHA256SUMS.txt", rel.installerName.c_str());
         SetStatus(L"failedInstall");
@@ -641,7 +682,7 @@ void Updater::DoDownload() {
     HANDLE file = CreateFileW(partial.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     bool ok = file != INVALID_HANDLE_VALUE &&
-              HttpGet(rel.installerUrl, kMaxInstallerBytes, nullptr, file, &stop_, nullptr);
+              HttpGet(rel.installerUrl, kMaxInstallerBytes, nullptr, file, cancel_, nullptr);
     std::wstring got;
     ok = ok && !stop_ && SetFilePointerEx(file, {}, nullptr, FILE_BEGIN) && Sha256File(file, &got) && got == want;
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);

@@ -105,6 +105,14 @@ jobs:
           LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./tools/ci/check-runtime.ps1
 
+      - name: Check the published installer through the updater
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          LAMPWIN_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./build/x64/tests/MacWinTests.exe --check-release
+
       # Pictures of every settings page, widget and island view, to look at in a pull request (Lampwin
       # isn't running here: the settings window, the widgets and the island draw sample data).
       - name: Snapshots (settings window, widgets, island)

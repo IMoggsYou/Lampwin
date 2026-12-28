@@ -27,6 +27,7 @@
 #include "host/settings_store.h"
 #include "host/window_worker.h"
 #include "host/updater.h"
+#include "host/update_transfer.h"
 #include "host/widgets/location.h"
 #include "host/widgets/media.h"
 #include "host/widgets/weather.h"
@@ -43,6 +44,42 @@ int g_failures = 0;
             fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
         }                                                                 \
     } while (0)
+
+void TestUpdateTransfer() {
+    HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(cancel);
+    if (!cancel) return;
+    for (int i = 0; i < 32; ++i) {
+        auto* transfer = new UpdateTransfer;
+        const auto context = reinterpret_cast<DWORD_PTR>(transfer);
+        auto complete = [&](DWORD status, void* data = nullptr, DWORD size = 0) {
+            UpdateTransfer::Callback(nullptr, context, status, data, size);
+        };
+        complete(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE);
+        CHECK(transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE));
+        complete(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE);
+        CHECK(transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE));
+        complete(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, transfer->buffer, sizeof(transfer->buffer));
+        CHECK(transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE) && transfer->bytes == sizeof(transfer->buffer));
+        WINHTTP_ASYNC_RESULT failure = {API_READ_DATA, ERROR_WINHTTP_CONNECTION_ERROR};
+        if (i % 2) {
+            complete(WINHTTP_CALLBACK_STATUS_REQUEST_ERROR, &failure, sizeof(failure));
+            CHECK(!transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE) &&
+                  GetLastError() == ERROR_WINHTTP_CONNECTION_ERROR);
+        } else {
+            std::thread stop([&] { SetEvent(cancel); });
+            CHECK(!transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE) &&
+                  GetLastError() == ERROR_OPERATION_ABORTED);
+            stop.join();
+            // A completion can arrive after the worker has given up its wait.
+            complete(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, transfer->buffer, 1);
+            CHECK(!transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE));
+            ResetEvent(cancel);
+        }
+        complete(WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING);
+    }
+    CloseHandle(cancel);
+}
 
 void TestInstallerExit() {
     namespace fs = std::filesystem;
@@ -958,8 +995,25 @@ void TestSun() {
 }  // namespace
 
 int RunSettingsWriter(const wchar_t* token);
+bool TestPublishedRelease(HANDLE file, HANDLE cancel);
+
+int VerifyPublishedRelease() {
+    const wchar_t* environment = _wgetenv(L"LAMPWIN_RUNNER_ENVIRONMENT");
+    if (!environment || wcscmp(environment, L"github-hosted") || !_wgetenv(L"GITHUB_ACTIONS")) return 2;
+    wchar_t temp[MAX_PATH], name[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, temp) || !GetTempFileNameW(temp, L"mwu", 0, name)) return 3;
+    HANDLE file = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 4;
+    HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    bool ok = cancel && TestPublishedRelease(file, cancel);
+    if (cancel) CloseHandle(cancel);
+    CloseHandle(file);
+    return ok ? 0 : 5;
+}
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && wcscmp(argv[1], L"--check-release") == 0) return VerifyPublishedRelease();
     if (argc == 3 && wcscmp(argv[1], L"--installer-result") == 0) return _wtoi(argv[2]);
     if (argc == 3 && wcscmp(argv[1], L"--writer") == 0) return RunSettingsWriter(argv[2]);
     TestVersions();
@@ -967,6 +1021,7 @@ int wmain(int argc, wchar_t** argv) {
     TestSums();
     TestHosts();
     TestCheckOutcome();
+    TestUpdateTransfer();
     TestInstallerExit();
     TestLanguages();
     TestProgramLists();

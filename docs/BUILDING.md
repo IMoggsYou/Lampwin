@@ -58,6 +58,12 @@ Run **Build** manually on the review branch to check the downloaded bytes
 and Microsoft signature without launching the package. Every hosted build also
 checks the WPF probe with a working and a deliberately unavailable framework.
 
+A manually dispatched Build also downloads the current public release through
+the updater's own WinHTTP code. It reads the metadata and checksums, streams the
+installer into a temporary file, compares SHA-256 and closes the file for deletion.
+It never starts the installer. Local CTest runs use simulated HTTP completions,
+including late callbacks after cancellation, without accessing the network.
+
 ## Installer recovery
 
 When replacing a previous installation, Setup checks that the running host and
@@ -77,13 +83,22 @@ from the previous version and a full machine rollback are outside this mechanism
 The Build workflow runs `tools/ci/check-install-recovery.ps1` on a disposable
 Windows runner. It extracts the actual file list with a separate non-elevated
 fixture, tests the shared Inno routines, compares file hashes after partial
-replacement and checks two synthetic profiles. It never starts the installed
+replacement and checks two synthetic profiles. It also blocks the second DLL
+rename and corrupts a staged backup to check rollback. It never starts the installed
 host, changes a Windows policy or registers a scheduled task. A full install,
 upgrade and uninstall across privilege levels still require an isolated VM.
 
 ## Debugging tips
 
 ### Animation diagnostics
+
+The hosted Windows test links the production WinEvents listener and renderer
+into an isolated test process. Two test windows exchange the foreground 100 times
+at 72 ms intervals. It checks ordered identities, successful presentation calls,
+placement and termination per transition. The latency starts before posting the
+request and ends after the first successful Present and placement. The test
+does not run the host, activate the DLLs, check application exclusions or measure
+physical display latency. A missing desktop or DWM is reported as a skip.
 
 For an interactive test desktop, run **one** `MacWin.exe --trace-animations` and select
 custom open, minimize, restore and close animations. Use an empty output directory per run.
