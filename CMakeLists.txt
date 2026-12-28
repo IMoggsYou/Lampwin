@@ -214,6 +214,7 @@ if(MACWIN_BITS EQUAL 64)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     add_test(NAME switch-trace COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/switch_trace_test.py)
+    add_test(NAME documentation COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/ci/check-docs.py)
   endif()
   add_test(NAME i18n COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/check_i18n.cmake)
 

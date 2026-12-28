@@ -40,7 +40,11 @@ writes `SHA256SUMS.txt`, exactly like CI.
 
 `VERSION` at the repository root is the only place it is written. CMake (`project()`,
 `gen/version.h`, the version resources), the settings app's csproj and the installer all
-read it.
+read it. With Python installed, CTest checks local documentation links, the
+screenshots shared by both READMEs and version ordering and comparison links
+in the changelog. After packaging, CI and `tools/build-release.ps1` inspect
+the actual PE files for the expected version, publisher metadata and machine
+types. This metadata check does not verify a digital signature.
 
 ## Desktop runtime
 
