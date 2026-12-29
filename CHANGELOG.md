@@ -9,7 +9,7 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ## [Unreleased]
 
-## [2.2.0] - 2026-12-28
+## [2.2.0] - 2026-12-29
 
 Lampwin 2.2 improves custom corners and keeps app switching free of highlights.
 The settings sidebar has new icons, keyboard navigation reaches more controls,

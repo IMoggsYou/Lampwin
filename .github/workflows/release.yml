@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -24,6 +25,9 @@ jobs:
 
   sign:
     name: Sign (SignPath)
+    outputs:
+      installer-artifact-id: ${{ steps.signed.outputs.artifact-id }}
+      installer-artifact-digest: ${{ steps.signed.outputs.artifact-digest }}
     needs: build
     if: vars.SIGNPATH_ORGANIZATION_ID != ''
     runs-on: ubuntu-latest
@@ -45,6 +49,7 @@ jobs:
           output-artifact-directory: signed
 
       - name: Upload the signed installer
+        id: signed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MacWinSetup-signed
@@ -62,6 +67,7 @@ jobs:
            (needs.sign.result == 'skipped' && vars.SIGNPATH_ORGANIZATION_ID == '')) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write        # create the release
       id-token: write        # sign the attestation
       attestations: write
@@ -94,19 +100,25 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-      - name: Download the installer
-        if: needs.sign.result != 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: MacWinSetup
-          path: dist
+      - name: Verify the build job's installer archive
+        if: needs.sign.result == 'skipped'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.build.outputs.installer-artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.installer-artifact-digest }}
+        run: python3 tools/ci/fetch-installer.py dist
 
-      - name: Download the signed installer
+      - name: Verify the sign job's installer archive
         if: needs.sign.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: MacWinSetup-signed
-          path: dist
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.sign.outputs.installer-artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.sign.outputs.installer-artifact-digest }}
+        run: python3 tools/ci/fetch-installer.py dist
 
       - name: Checksums
         working-directory: dist
