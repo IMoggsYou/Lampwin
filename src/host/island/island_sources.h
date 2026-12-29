@@ -7,6 +7,7 @@
 #include <endpointvolume.h>
 #include <string>
 #include <thread>
+#include <span>
 #include "host/com.h"
 
 // What the island shows besides music: everything is read on this PC, from what Windows
@@ -44,13 +45,26 @@ struct MirrorInfo {
     bool active = false;
     bool wireless = false;
     std::wstring target;   // that display's name, empty if Windows doesn't know it
+    bool duplicate = true;
+    bool complex = false;
 
     bool operator==(const MirrorInfo& o) const = default;
 };
+
+inline bool SameSource(const DISPLAYCONFIG_PATH_INFO& a, const DISPLAYCONFIG_PATH_INFO& b) {
+    return a.sourceInfo.adapterId.LowPart == b.sourceInfo.adapterId.LowPart &&
+           a.sourceInfo.adapterId.HighPart == b.sourceInfo.adapterId.HighPart && a.sourceInfo.id == b.sourceInfo.id;
+}
+
+inline bool Duplicated(std::span<const DISPLAYCONFIG_PATH_INFO> paths, size_t index) {
+    for (size_t i = 0; i < paths.size(); ++i)
+        if (i != index && SameSource(paths[i], paths[index])) return true;
+    return false;
+}
 MirrorInfo ReadMirroring();
 // Stops it: a duplicated display goes back to extended; for a wireless display Windows'
 // Cast panel opens (it disconnects there).
-void StopMirroring(const MirrorInfo& m);
+bool StopMirroring(const MirrorInfo& m);
 
 // Airplane mode: -1 when this PC doesn't have it, else 0 / 1.
 int AirplaneMode();
@@ -58,9 +72,6 @@ int AirplaneMode();
 int CellularState();
 // A full-screen game, video or presentation is in front: the island stays out of the way.
 bool FullScreenBusy();
-// Presses a media key (play / pause, next, previous): Windows hands it to the app whose
-// music its media controls show.
-void PressMediaKey(WORD vk);
 
 // The default sound output and microphone (Windows' Core Audio). Created on the island's
 // thread (COM apartment); notifications arrive from Windows' threads as `message` posted

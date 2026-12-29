@@ -13,6 +13,15 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 For larger changes, please open an issue or discussion before you start, so we can agree
 on the direction and you do not spend time on something that cannot be merged.
 
+## Reproducing a problem
+
+For a window issue, describe the focus, visibility and minimize state before
+and after each action. Include the app version and display scale. Follow the
+[window checklist](docs/COMPATIBILITY.md#repeatable-checks). Share only
+redacted examples. For visible changes, compare the affected page in light
+and dark modes and record which scenarios have yet to be tested. The
+[gallery guide](docs/BUILDING.md#readme-gallery) explains the snapshot workflow.
+
 ## Building
 
 Lampwin is built on Windows 11 x64. You need:
@@ -67,6 +76,26 @@ before a bigger change.
   (for example `Corners: keep the program's border color for the uncut`), then, if needed,
   a blank line and an explanation of why.
 - **Sign off your commits** (see below).
+
+### Co-authorship
+
+Run `python tools/coauthors.py install` once per clone. This installs a repository-local
+`commit-msg` hook and refuses to replace an existing hook. Commits from a Codex session
+get one `Co-authored-by: Codex <267193182+codex@users.noreply.github.com>` trailer.
+For changes prepared by Codex and committed outside that session, set `LAMPWIN_CODEX=1`
+for the commit. Set it to `0` for human-only work in that session. Continue to use
+`git commit -s` and your normal signing settings. The hook keeps Codex last even
+when Git appends your sign-off. For a range consisting entirely of Codex-assisted
+work, run `python tools/coauthors.py check --every-commit BASE..HEAD` with the
+appropriate base revision. Omit the flag for mixed contributions.
+
+GitHub does not run local hooks when squashing. Prepare the proposed squash body in
+a UTF-8 file outside the source tree, including the final author's sign-off.
+Run `python tools/coauthors.py squash origin/main..HEAD path/to/body.txt` on the PR
+branch. Review the combined co-authors and sign-offs in the file. Use that exact body
+in the merge dialog or with `gh pr merge --squash --body-file path/to/body.txt` only
+after approval and green checks. Preserve the primary author. Verify the merged
+commit's trailers and author links on GitHub. Never rewrite existing commits for credit.
 
 ## Translations
 

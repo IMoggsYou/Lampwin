@@ -130,6 +130,13 @@ Removed, Security). Write it for users, not for developers.
   adds it).
 - Commit messages: short summary with the area first (`Corners: …`, `Updater: …`),
   blank line, then why. Sign off (`git commit -s`, see CONTRIBUTING.md).
+- For each commit containing Codex work, set `LAMPWIN_CODEX=1` for the commit and
+  retain exactly one final trailer `Co-authored-by: Codex <267193182+codex@users.noreply.github.com>`.
+  Run `python tools/coauthors.py install` once locally. Keep IMoggsYou as primary
+  author, the noreply address, sign-off and signing settings. Never attribute human-only or
+  bot-only work to Codex or rewrite history to add credit. For a squash, prepare and review
+  the combined trailer block as documented in CONTRIBUTING.md. After an approved publication
+  verify the merged SHA and GitHub's author links, including @codex.
 
 ## Working with GitHub
 

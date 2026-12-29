@@ -192,6 +192,54 @@ internal static class Native
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetShellWindow();
+
+    private static int ShellOwner()
+    {
+        IntPtr shell = GetShellWindow();
+        if (shell == IntPtr.Zero || GetWindowThreadProcessId(shell, out uint pid) == 0) return 0;
+        return (int)pid;
+    }
+
+    // Called only for an explicit restart. Other sessions and standalone folder
+    // processes must be left alone, even when they have the same executable name.
+    private static readonly SemaphoreSlim RestartLock = new(1, 1);
+    internal static async Task<bool> RestartShellAsync()
+    {
+        if (!await RestartLock.WaitAsync(0)) return false;
+        try
+        {
+            string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            int pid = ShellOwner();
+            if (pid == 0) return false;
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            using var shell = System.Diagnostics.Process.GetProcessById(pid);
+            if (shell.SessionId != self.SessionId ||
+                !string.Equals(shell.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase) ||
+                ShellOwner() != pid) return false;
+            shell.Kill();
+            await shell.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            bool started = false;
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                int current = ShellOwner();
+                if (current != 0 && current != pid && FindWindow("Shell_TrayWnd", null) != IntPtr.Zero) return true;
+                if (!started && current == 0 && elapsed.Elapsed >= TimeSpan.FromSeconds(5))
+                {
+                    using var replacement = System.Diagnostics.Process.Start(path);
+                    started = true;
+                }
+                await Task.Delay(100);
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or
+                                   System.ComponentModel.Win32Exception or TimeoutException) { return false; }
+        finally { RestartLock.Release(); }
+    }
+
     public static void Activate(IntPtr hwnd)
     {
         if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);

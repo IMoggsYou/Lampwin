@@ -16,6 +16,9 @@ public:
     // `timer`: an id for a timer on `hwnd`; `located`: a message `hwnd` passes to OnLocated.
     void Init(HWND hwnd, UINT_PTR timer, UINT located);
     void Stop();
+    void CancelChanges();
+    bool Busy() const { return switcher_.joinable(); }
+    void OnSwitched();
     // New settings (or the first ones): Windows is set to what fits the time now.
     void Apply(const AppearanceSettings& settings, const widgets::Place& place);
     // The timer went off, the PC woke up or the clock changed: switch if it is time.
@@ -30,6 +33,12 @@ private:
     };
 
     void Evaluate(bool force);
+    void StartSwitch();
+    std::thread switcher_;
+    std::atomic<bool> switchDone_{false};
+    std::atomic<bool> superseded_{false};
+    bool pending_ = false;
+    bool stopping_ = false;
     void Locate();
     bool KnownPlace(double* latitude, double* longitude) const;
 

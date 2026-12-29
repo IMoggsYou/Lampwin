@@ -16,6 +16,9 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--controls"]) return ControlTests.Run();
+        if (args is ["--writers", var host]) return ConcurrentSettingsTests.Run(host);
+        if (args is ["--writer", var token]) return ConcurrentSettingsTests.Writer(token);
         string repo = args.Length > 0 ? args[0] : Directory.GetCurrentDirectory();
         _temp = Path.Combine(Path.GetTempPath(), "MacWinTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_temp);
@@ -36,18 +39,24 @@ internal static class Program
             Run(nameof(MissingServiceIsUnavailableAndNotCreated), MissingServiceIsUnavailableAndNotCreated);
             Run(nameof(MissingTasksAreSkipped), MissingTasksAreSkipped);
             Run(nameof(FailedWriteRollsBackTheSwitch), FailedWriteRollsBackTheSwitch);
+            Run(nameof(FailedRestoreKeepsEveryOriginal), FailedRestoreKeepsEveryOriginal);
+            Run(nameof(RejectedRestoreAllCanBeRetried), RejectedRestoreAllCanBeRetried);
             Run(nameof(ValueWindowsDoesNotKeepIsReported), ValueWindowsDoesNotKeepIsReported);
             Run(nameof(DamagedBackupChangesNothing), DamagedBackupChangesNothing);
             Run(nameof(RestoreIgnoresForeignEntries), RestoreIgnoresForeignEntries);
             Run(nameof(BackupKeepsOtherValueKinds), BackupKeepsOtherValueKinds);
             Run(nameof(ServiceStopsAndStarts), ServiceStopsAndStarts);
             Run(nameof(TaskXmlIsRead), TaskXmlIsRead);
+            Run(nameof(StartupTasks), StartupTasks);
             Run(nameof(HelperArgumentsAreStrict), HelperArgumentsAreStrict);
             Run(nameof(AdminIsNeededWhereWindowsRequiresIt), AdminIsNeededWhereWindowsRequiresIt);
             Run(nameof(AppSwitchUninstallsAndOffersTheStore), AppSwitchUninstallsAndOffersTheStore);
             Run(nameof(MissingFeatureHidesOnlyUntouchedSwitches), MissingFeatureHidesOnlyUntouchedSwitches);
             AppIconTests.RunAll(Run, Check, _temp);
             SettingsTransferTests.RunAll(Run, Check);
+            Run(nameof(ShardCoverage), ShardCoverage);
+            Run(nameof(ShardFade), ShardFade);
+            Run(nameof(SettingsDocumentProtectsOriginals), SettingsDocumentProtectsOriginals);
         }
         finally
         {
@@ -55,6 +64,116 @@ internal static class Program
         }
         Console.WriteLine(_failures == 0 ? "All privacy tests passed." : $"{_failures} privacy check(s) failed.");
         return _failures == 0 ? 0 : 1;
+    }
+
+    private static void StartupTasks()
+    {
+        const string exe = @"C:\Program Files\MacWin\MacWin.exe";
+        const string xml = """
+            <Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+            <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>SID</UserId></LogonTrigger></Triggers>
+            <Principals><Principal><UserId>PC\owner</UserId></Principal></Principals>
+            <Settings><Enabled>1</Enabled></Settings>
+            <Actions><Exec><Command>C:\Program Files\MacWin\MacWin.exe</Command><Arguments>--task</Arguments></Exec></Actions>
+            </Task>
+            """;
+        StartupEntry State(string text) => StartupParser.Parse(text, exe, "SID", @"PC\owner");
+        Check(State(xml) == StartupEntry.Enabled, "task enabled");
+        Check(State(xml.Replace("true", "false")) == StartupEntry.Disabled, "disabled trigger");
+        Check(State(xml.Replace(">1<", ">0<")) == StartupEntry.Disabled, "disabled task");
+        Check(State(xml.Replace("SID", "other")) == StartupEntry.Disabled, "other trigger");
+        Check(State(xml.Replace("owner", "other")) == StartupEntry.Foreign, "other principal");
+        Check(State(xml.Replace("MacWin.exe", "other.exe")) == StartupEntry.Foreign, "other executable");
+        Check(State("<Task") == StartupEntry.Foreign, "invalid XML");
+        Check(StartupParser.Matches($"\"{exe}\"", exe) && !StartupParser.Matches(exe + ".old", exe), "Run path");
+    }
+
+    private static void ShardFade()
+    {
+        Span<(double X, double Y)> pos = stackalloc (double, double)[3];
+        Span<(double U, double V)> uv = stackalloc (double, double)[3];
+        var rect = new GenieMath.Rect(0, 0, 224, 150);
+        foreach (bool fragments in new[] { false, true })
+        {
+            var (cols, rows) = GenieMath.ShatterGrid(rect.W, rect.H, fragments);
+            double min = 1, max = 0;
+            for (int i = 0; i < cols * rows * 2; ++i)
+            {
+                double previous = 1;
+                for (int frame = 0; frame <= 100; ++frame)
+                {
+                    var look = GenieMath.ShatterTriangle(i, cols, rows, 31415, frame / 100.0, rect, fragments,
+                                                        (13.0 / 224, 12.0 / 150), pos, uv);
+                    Check(look.Alpha >= 0 && look.Alpha <= previous, "shard alpha monotonic");
+                    if (frame == 0) Check(look.Alpha == 1, "shard visible at start");
+                    if (frame == 60) { min = Math.Min(min, look.Alpha); max = Math.Max(max, look.Alpha); }
+                    previous = look.Alpha;
+                }
+                Check(previous < 1e-8, "shard hidden at end");
+            }
+            Check(max - min > 0.01, "individual shard fade");
+        }
+    }
+
+    private static void ShardCoverage()
+    {
+        Span<(double U, double V)> uv = stackalloc (double, double)[3];
+        foreach (var (cols, rows) in new[] { (9, 6), (5, 3) })
+        {
+            for (uint seed = 0; seed <= ushort.MaxValue; ++seed)
+            {
+                double coverage = 0;
+                for (int tri = 0; tri < 2 * cols * rows; ++tri)
+                {
+                    GenieMath.ShatterUV(tri, cols, rows, seed, uv);
+                    double area = GenieMath.SignedArea(uv[0], uv[1], uv[2]);
+                    if (!(area > 0)) throw new Exception($"Flipped triangle {tri}, {cols}x{rows}, seed {seed}");
+                    coverage += area;
+                }
+                if (Math.Abs(coverage - 2) > 1e-10) throw new Exception($"Coverage {coverage}, seed {seed}");
+            }
+        }
+    }
+
+    private static void SettingsDocumentProtectsOriginals()
+    {
+        string file = Path.Combine(_temp, "settings.json");
+        Check(SettingsDocument.Read(file) is null, "only a missing file is a new profile");
+        const string valid = """{"language":"pl","future":{"id":17}}""";
+        foreach (int length in new[] { 1048575, 1048576 })
+        {
+            File.WriteAllText(file, valid.PadRight(length));
+            Check(SettingsDocument.Read(file)?["language"]?.GetValue<string>() == "pl", "valid size accepted");
+        }
+        foreach (var bytes in new byte[][] {
+            [], [0xff], "{"u8.ToArray(), "[]"u8.ToArray(), """{"n":1,"n":2}"""u8.ToArray(),
+            """{"n":1e9999}"""u8.ToArray(), """{"s":"\uD800"}"""u8.ToArray(),
+            System.Text.Encoding.UTF8.GetBytes(valid.PadRight(1048577))
+        })
+        {
+            File.WriteAllBytes(file, bytes);
+            try { SettingsDocument.Read(file); Fail("invalid document accepted"); }
+            catch (InvalidDataException) { }
+            Check(File.ReadAllBytes(file).SequenceEqual(bytes), "bad document unchanged");
+        }
+        File.WriteAllText(file, valid);
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            try { SettingsDocument.Read(file); Fail("locked file accepted"); }
+            catch (IOException) { }
+        }
+        var root = SettingsDocument.Read(file)!;
+        root["text"] = new string('ą', 600000);
+        try { SettingsDocument.Write(file, root, false); Fail("oversized output written"); }
+        catch (InvalidDataException) { }
+        Check(File.ReadAllText(file) == valid, "oversized output preserves the file");
+        File.Copy(file, file + ".bak");
+        Check(!SettingsDocument.Recover(file), "recovery does not overwrite a repaired file");
+        File.WriteAllText(file, "{");
+        Check(SettingsDocument.Recover(file), "recovery from the saved copy succeeds");
+        Check(File.ReadAllText(Directory.GetFiles(_temp, "*.damaged").Single()) == "{" &&
+              File.ReadAllText(file + ".bak") == valid && SettingsDocument.Read(file)!["future"]!["id"]!.GetValue<int>() == 17,
+              "both previous files and unknown keys survive recovery");
     }
 
     private static void Run(string name, Action test)
@@ -65,7 +184,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Fail($"{name}: threw {ex.GetType().Name}: {ex.Message}");
+            Fail($"{name}: {ex}");
         }
     }
 
@@ -101,7 +220,8 @@ internal static class Program
         Check(engine.GetState(tweak) == TweakState.On, "an installed app shows on");
         Check(engine.Apply([new PrivacyChange(tweak, TurnOff: true)]).All(r => r.Ok), "the app is removed");
         Check(!pc.Packages.Contains(app.Family) && engine.GetState(tweak) == TweakState.Off, "the app is gone");
-        Check(engine.Apply([new PrivacyChange(tweak, TurnOff: false)]).All(r => r.Ok), "back on is fine");
+        var result = engine.Apply([new PrivacyChange(tweak, TurnOff: false)]).Single();
+        Check(result.Ok && result.PendingInstallation, "Store handoff is pending installation");
         Check(pc.StoreOpened.SequenceEqual([app.StoreProductId]), "back on opens the app's Store page");
     }
 
@@ -273,7 +393,12 @@ internal static class Program
         var restored = engine.RestoreAll(PrivacyCatalog.All);
         Check(restored.All(r => r.Ok), "restore worked");
         Check(pc.Snapshot().SequenceEqual(before), "the PC is exactly as it was");
-        Check(backup.Load().Entries.Count == 0, "the backup is empty after a full restore");
+        var package = Tweak("copilotApp").Actions.OfType<PackageAction>().Single();
+        Check(restored.Single(r => r.Id == "copilotApp").PendingInstallation &&
+              backup.Load().Entries.Keys.SequenceEqual([package.BackupKey]), "only the Store installation is pending");
+        pc.Packages.Add(package.Family);
+        Check(engine.RestoreAll(PrivacyCatalog.All).Single().Ok && !backup.HasEntries(),
+              "the backup is empty after the user has reinstalled the app");
     }
 
     private static void OffBeforeMacWinStaysOffAfterRestore()
@@ -337,6 +462,52 @@ internal static class Program
               "the half-done switch was put back");
         Check(engine.GetState(apps) == TweakState.On, "the refused switch still reads on");
         Check(backup.Load().Entries.ContainsKey(adIdKey), "the applied switch is backed up");
+    }
+
+    private static void FailedRestoreKeepsEveryOriginal()
+    {
+        foreach (bool silent in new[] { false, true })
+        foreach (int original in new[] { 1, 7 })
+        {
+            var (pc, engine, backup) = NewPc();
+            pc.AddDefaults();
+            var apps = Tweak("suggestedApps");
+            var first = (RegistryAction)apps.Actions[0];
+            pc.WriteValue(first.Hive, first.Key, first.Name, RegData.Dword(original));
+            var before = pc.Snapshot();
+            Check(engine.Apply([new PrivacyChange(apps, true)]).Single().Ok, "fixture turned off");
+            var off = pc.Snapshot();
+            var refused = ((RegistryAction)apps.Actions[2]).Name;
+            if (silent) pc.IgnoreWritesTo = refused;
+            else pc.FailOn = refused;
+            var result = engine.Apply([new PrivacyChange(apps, false)]).Single();
+            Check(!result.Ok && result.Error == (silent ? PrivacyErrors.NotKept : PrivacyErrors.Access),
+                  "third failed restore is reported");
+            Check(pc.Snapshot().SequenceEqual(off), "every change to the refused switch is rolled back");
+            Check(backup.Load().Entries.Count == apps.Actions.Length, "all four originals survive a failed restore");
+            pc.IgnoreWritesTo = pc.FailOn = null;
+            var retry = new PrivacyEngine(pc, backup).RestoreAll(PrivacyCatalog.All);
+            Check(retry.Count == 1 && retry.Single().Ok && !backup.HasEntries(), "retry succeeds after restart");
+            Check(pc.Snapshot().SequenceEqual(before), "retry restores the exact original values");
+        }
+    }
+
+    private static void RejectedRestoreAllCanBeRetried()
+    {
+        var (pc, engine, backup) = NewPc();
+        pc.AddDefaults();
+        var apps = Tweak("suggestedApps");
+        var before = pc.Snapshot();
+        engine.Apply([new PrivacyChange(apps, true)]);
+        var off = pc.Snapshot();
+        pc.IgnoreWritesTo = ((RegistryAction)apps.Actions[2]).Name;
+        var result = engine.RestoreAll(PrivacyCatalog.All).Single();
+        Check(!result.Ok && result.Error == PrivacyErrors.NotKept, "restore all verifies each write");
+        Check(backup.Load().Entries.Count == apps.Actions.Length && pc.Snapshot().SequenceEqual(off),
+              "failed bulk restore rolls back the switch and preserves all originals");
+        pc.IgnoreWritesTo = null;
+        new PrivacyEngine(pc, backup).RestoreAll(PrivacyCatalog.All);
+        Check(pc.Snapshot().SequenceEqual(before) && !backup.HasEntries(), "bulk retry restores all originals");
     }
 
     private static void ValueWindowsDoesNotKeepIsReported()

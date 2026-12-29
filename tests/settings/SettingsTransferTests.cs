@@ -12,7 +12,7 @@ internal static class SettingsTransferTests
     private const string Current = """
         {
           "settingsVersion": 3, "enabled": true, "language": "pl",
-          "genie": {"style": "classic", "durationMs": 700, "excludedPrograms": ["game.exe"]},
+          "genie": {"style": "classic", "durationMs": 700, "switchAnimations": true, "excludedPrograms": ["game.exe"]},
           "appIcons": {"enabled": true, "apps": {"discord.exe": "discord"}},
           "widgets": {"show": true, "items": [{"id": "w1", "type": "notes", "text": "milk"}]},
           "updates": {"check": false}
@@ -21,6 +21,45 @@ internal static class SettingsTransferTests
 
     public static void RunAll(Action<string, Action> run, Action<bool, string> check)
     {
+        run("ListBoundaries", () =>
+        {
+            check(SettingsDocument.ProgramListFits([]), "empty user list preserved");
+            check(SettingsDocument.ProgramListFits([new string('ą', 2046)]), "full list fits");
+            check(!SettingsDocument.ProgramListFits([new string('a', 2047)]), "overflow refused");
+            check(SettingsDocument.ProgramListFits([new string('a', 2043), "🔐"]), "two-unit Unicode scalar fits");
+            check(!SettingsDocument.ProgramListFits([new string('a', 2044), "🔐"]), "UTF-16 units counted");
+        });
+
+        run("SettingsWritersMergeById", () =>
+        {
+            var before = Parse(Current);
+            var edit = Parse(Current);
+            edit["widgets"]!["items"]![0]!["text"] = "bread";
+            var disk = Parse(Current);
+            disk["enabled"] = false;
+            disk["widgets"]!["items"]![0]!["row"] = 5;
+            disk["widgets"]!["items"]!.AsArray().Insert(0, new JsonObject { ["id"] = "w2", ["type"] = "clock" });
+            disk["future"] = 42;
+            var merged = SettingsDocument.Merge(before, edit, before, disk);
+            check(merged["enabled"]!.GetValue<bool>() == false && merged["future"]!.GetValue<int>() == 42,
+                  "tray setting and unknown keys survive");
+            var note = merged["widgets"]!["items"]![1]!;
+            check(note["row"]!.GetValue<int>() == 5 && note["text"]!.GetValue<string>() == "bread",
+                  "new location and edited note survive reordering");
+            foreach (var conflict in new[] { "other edit", "delete" })
+            {
+                if (conflict == "delete") disk["widgets"]!["items"]!.AsArray().RemoveAt(1);
+                else disk["widgets"]!["items"]![1]!["text"] = conflict;
+                string original = disk.ToJsonString();
+                try
+                {
+                    SettingsDocument.Merge(before, edit, before, disk);
+                    check(false, "expected a conflict for " + conflict);
+                }
+                catch (SettingsConflictException) { }
+                check(original == disk.ToJsonString(), "conflict preserves the more recent file");
+            }
+        });
         run("ExportKeepsSettingsNotIcons", () =>
         {
             var file = JsonNode.Parse(SettingsTransfer.Export(Parse(Current), "1.5.0"))!.AsObject();
@@ -51,6 +90,34 @@ internal static class SettingsTransferTests
             check(SettingsTransfer.Import(mine, "not json") is null, "not JSON");
             check(SettingsTransfer.Import(mine, "[1, 2]") is null, "not an object");
             check(SettingsTransfer.Import(mine, """{"lampwinSettings": "yes"}""") is null, "a marker that isn't 1+");
+        });
+
+        run("ImportChecksNestedFields", () =>
+        {
+            string[] bad = [
+                """{"lampwinSettings":2,"enabled":false}""",
+                """{"lampwinSettings":1,"genie":{"durationMs":"50"}}""",
+                """{"lampwinSettings":1,"genie":{"cornerRadius":41}}""",
+                """{"lampwinSettings":1,"genie":{"openAnimation":"mystery"}}""",
+                """{"lampwinSettings":1,"widgets":{"items":[{"id":"x","type":"notes"},{"id":"x","type":"clock"}]}}""",
+                """{"lampwinSettings":1,"widgets":{"place":{"name":"x","latitude":-91,"longitude":1}}}""",
+                """{"lampwinSettings":1,"updates":{"autoInstall":0}}""",
+                """{"lampwinSettings":1,"desktop":{"hotCorners":{"bottomLeft":"bad"}}}""",
+                """{"lampwinSettings":1,"appearance":{"nightStart":"23:00oops"}}""",
+                """{"lampwinSettings":1,"island":{"enabled":null}}""",
+                """{"lampwinSettings":1,"noInject":["foo\u0000bar"]}""",
+                "{\"lampwinSettings\":1,\"noInject\":[\"" + new string('a', 2047) + "\"]}",
+            ];
+            var input = Parse(Current);
+            foreach (string text in bad)
+                check(SettingsTransfer.Import(input, text) is null, "reject malformed import " + text[..30]);
+            check(JsonNode.DeepEquals(input, Parse(Current)), "bad imports have no side effects");
+            var merged = SettingsTransfer.Import(input,
+                """{"lampwinSettings":1,"updates":{"prompt":false},"genie":{"future":42}}""")!;
+            check(!merged["updates"]!["check"]!.GetValue<bool>() && !merged["updates"]!["prompt"]!.GetValue<bool>(),
+                  "partial section keeps the prior update preference");
+            check(merged["genie"]!["future"]!.GetValue<int>() == 42 &&
+                  merged["genie"]!["durationMs"]!.GetValue<int>() == 700, "known settings and extensions survive");
         });
 
         run("ImportSkipsWrongShapes", () =>

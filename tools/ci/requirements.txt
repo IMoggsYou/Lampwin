@@ -1,0 +1,2 @@
+# Windows x64 wheel for the hosted build.
+ninja==1.13.2 --hash=sha256:1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118

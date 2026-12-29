@@ -16,19 +16,27 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build.yml
 
   sign:
     name: Sign (SignPath)
+    outputs:
+      installer-artifact-id: ${{ steps.signed.outputs.artifact-id }}
+      installer-artifact-digest: ${{ steps.signed.outputs.artifact-digest }}
     needs: build
     if: vars.SIGNPATH_ORGANIZATION_ID != ''
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Submit the installer and wait for the signed one
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -41,7 +49,8 @@ jobs:
           output-artifact-directory: signed
 
       - name: Upload the signed installer
-        uses: actions/upload-artifact@v4
+        id: signed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MacWinSetup-signed
           path: signed/MacWinSetup-*.exe
@@ -52,14 +61,21 @@ jobs:
     name: GitHub Release
     needs: [build, sign]
     # Signing is skipped while it isn't set up; when it is, a failed signing stops the release.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result != 'failure' }}
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          (needs.sign.result == 'success' ||
+           (needs.sign.result == 'skipped' && vars.SIGNPATH_ORGANIZATION_ID == '')) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write        # create the release
       id-token: write        # sign the attestation
       attestations: write
+      artifact-metadata: write  # record the attested installer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Tag matches VERSION
         id: version
@@ -84,48 +100,65 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-      - name: Download the installer
-        if: needs.sign.result != 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: MacWinSetup
-          path: dist
+      - name: Verify the build job's installer archive
+        if: needs.sign.result == 'skipped'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.build.outputs.installer-artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.installer-artifact-digest }}
+        run: python3 tools/ci/fetch-installer.py dist
 
-      - name: Download the signed installer
+      - name: Verify the sign job's installer archive
         if: needs.sign.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: MacWinSetup-signed
-          path: dist
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.sign.outputs.installer-artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.sign.outputs.installer-artifact-digest }}
+        run: python3 tools/ci/fetch-installer.py dist
 
       - name: Checksums
         working-directory: dist
         run: |
-          test -f "MacWinSetup-${{ steps.version.outputs.version }}.exe"
-          sha256sum MacWinSetup-*.exe > SHA256SUMS.txt
+          installer="MacWinSetup-${{ steps.version.outputs.version }}.exe"
+          files=(MacWinSetup-*.exe)
+          test "${#files[@]}" -eq 1
+          test -f "$installer"
+          sha256sum "$installer" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/MacWinSetup-*.exe
 
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="${{ steps.version.outputs.version }}" '
-            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            $1 == "##" && $2 == "[" v "]" { on = 1; next }
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
+          if ! grep -q '^- ' notes.md; then
             echo "::error::CHANGELOG.md has no section for ${{ steps.version.outputs.version }}"
             exit 1
           fi
           {
             echo
             echo "---"
-            echo "**Download:** \`MacWinSetup-${{ steps.version.outputs.version }}.exe\` below (Windows 11, x64)."
-            echo "Installed copies of Lampwin update themselves. SHA-256 checksums: \`SHA256SUMS.txt\`."
+            echo "### Install on Windows 11 x64"
+            echo
+            echo "Download \`MacWinSetup-${{ steps.version.outputs.version }}.exe\` under **Assets**."
+            echo "Existing installations follow your update preferences. Verify the installer against \`SHA256SUMS.txt\`."
+            if [ "${{ needs.sign.result }}" = "skipped" ]; then
+              echo "This installer has no Windows Authenticode signature."
+            fi
+            echo
+            echo "[Screenshots](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#screenshots) · [Compatibility](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/COMPATIBILITY.md) · [Polski](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.pl.md)"
           } >> notes.md
 
       - name: Publish
@@ -139,5 +172,5 @@ jobs:
           else
             target=(--verify-tag)
           fi
-          gh release create "$tag" dist/MacWinSetup-*.exe dist/SHA256SUMS.txt \
+          gh release create "$tag" "dist/MacWinSetup-${{ steps.version.outputs.version }}.exe" dist/SHA256SUMS.txt \
             --title "Lampwin ${{ steps.version.outputs.version }}" --notes-file notes.md "${target[@]}"

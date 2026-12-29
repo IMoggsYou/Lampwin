@@ -372,7 +372,7 @@ public sealed class SettingsModel : INotifyPropertyChanged
 
     /// <summary>"7:5" or "07:05" -> "07:05"; anything else keeps <paramref name="fallback"/>.</summary>
     public static string NormalizeTime(string? text, string fallback) =>
-        TimeOnly.TryParseExact(text?.Trim() ?? "", ["H:m", "HH:mm", "H:mm"], System.Globalization.CultureInfo.InvariantCulture,
+        TimeOnly.TryParseExact(text?.Trim(' ', '\t', '\r', '\n', '\v', '\f') ?? "", ["H:m", "HH:mm", "H:mm", "HH:m"], System.Globalization.CultureInfo.InvariantCulture,
                                System.Globalization.DateTimeStyles.None, out var t)
             ? t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)
             : fallback;

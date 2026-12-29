@@ -36,7 +36,8 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
                     -Wno-cast-function-type)
 # Everything is linked statically: the hook DLL is loaded into other programs and
 # must never drag libstdc++/libgcc/winpthread DLLs (or their versions) in with it.
-add_link_options(-static -static-libgcc -static-libstdc++ $<$<CONFIG:Release>:-s>)
+# Keep the wall clock out of PE headers built from identical objects.
+add_link_options(-static -static-libgcc -static-libstdc++ -Wl,--no-insert-timestamp $<$<CONFIG:Release>:-s>)
 
 configure_file(src/common/version.h.in ${CMAKE_BINARY_DIR}/gen/version.h @ONLY)
 include_directories(${CMAKE_BINARY_DIR}/gen)
@@ -139,6 +140,9 @@ if(MACWIN_BITS EQUAL 64)
 
   # Settings app (C# / WPF, .NET 10), published next to MacWin.exe.
   find_program(MACWIN_DOTNET dotnet)
+  if(DEFINED ENV{GITHUB_ACTIONS} AND NOT MACWIN_DOTNET)
+    message(FATAL_ERROR ".NET SDK not found: CI must build and test the settings app")
+  endif()
   if(MACWIN_DOTNET)
     add_custom_target(MacWinSettings ALL
       COMMAND ${MACWIN_DOTNET} publish ${CMAKE_SOURCE_DIR}/settings-app/MacWin.Settings.csproj
@@ -189,16 +193,39 @@ endif()
 # --- Tests: ctest --test-dir build/x64 ---
 if(MACWIN_BITS EQUAL 64)
   enable_testing()
-  add_executable(MacWinTests tests/unit_tests.cpp src/host/json.cpp src/host/updater.cpp
+  add_executable(MacWinTests tests/unit_tests.cpp tests/settings_writer.cpp
+                 src/host/json.cpp src/host/updater.cpp src/host/settings_store.cpp
                  src/host/i18n.cpp src/host/log.cpp src/host/widgets/location.cpp src/host/widgets/media.cpp
                  src/host/widgets/weather.cpp
                  src/host/widgets/widget_config.cpp src/host/widgets/widget_layout.cpp
                  src/host/render/genie_effect.cpp src/host/desktop/sun.cpp)
   target_include_directories(MacWinTests PRIVATE src ${CMAKE_BINARY_DIR}/gen)
+  target_compile_definitions(MacWinTests PRIVATE MACWIN_SETTINGS_TEST MACWIN_UPDATE_TEST)
   target_link_options(MacWinTests PRIVATE -municode)
   target_link_libraries(MacWinTests PRIVATE winhttp bcrypt shell32 ole32 runtimeobject shcore)
   set_target_properties(MacWinTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
   add_test(NAME unit COMMAND MacWinTests)
+  set_tests_properties(unit PROPERTIES TIMEOUT 90)
+  add_executable(MacWinActivationTests tests/activation_windows.cpp src/host/win_events.cpp)
+  target_include_directories(MacWinActivationTests PRIVATE src)
+  target_link_options(MacWinActivationTests PRIVATE -municode)
+  target_link_libraries(MacWinActivationTests PRIVATE user32 dwmapi)
+  set_target_properties(MacWinActivationTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+  add_executable(MacWinRenderCycles tests/render_cycles.cpp src/host/render/device.cpp
+                 src/host/render/genie_effect.cpp src/host/snapshot_cache.cpp)
+  target_include_directories(MacWinRenderCycles PRIVATE src ${CMAKE_BINARY_DIR}/gen)
+  target_link_options(MacWinRenderCycles PRIVATE -municode)
+  target_link_libraries(MacWinRenderCycles PRIVATE user32 dwmapi shell32 ole32 d3d11 dxgi shcore)
+  set_target_properties(MacWinRenderCycles PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+  add_executable(MacWinShowTiming tests/show_timing.cpp)
+  target_link_options(MacWinShowTiming PRIVATE -municode)
+  target_link_libraries(MacWinShowTiming PRIVATE user32)
+  set_target_properties(MacWinShowTiming PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME switch-trace COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/switch_trace_test.py)
+    add_test(NAME documentation COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/ci/check-docs.py)
+  endif()
   add_test(NAME i18n COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/check_i18n.cmake)
 
   # The renderer compiles genie.hlsl only when MacWin starts (Renderer::CompileShaders):
@@ -220,6 +247,15 @@ if(MACWIN_BITS EQUAL 64)
                COMMAND ${MACWIN_FXC} /nologo /T ${target} /E ${entry} /O3
                        /Fo ${CMAKE_BINARY_DIR}/shaders/${entry}.cso ${CMAKE_SOURCE_DIR}/src/host/render/genie.hlsl)
     endforeach()
+    add_executable(MacWinShaderTests tests/shader_readback.cpp)
+    target_include_directories(MacWinShaderTests PRIVATE src)
+    target_link_libraries(MacWinShaderTests PRIVATE d3d11)
+    set_target_properties(MacWinShaderTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME shader.readback COMMAND MacWinShaderTests)
+    set_tests_properties(shader.FullscreenVS shader.PrepPS shader.GenieVS shader.ClassicVS
+                         shader.ScaleVS shader.GeniePS shader.ShatterVS shader.ShatterPS PROPERTIES FIXTURES_SETUP readback)
+    set_tests_properties(shader.readback PROPERTIES FIXTURES_REQUIRED readback TIMEOUT 60
+                         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/shaders)
   elseif(DEFINED ENV{GITHUB_ACTIONS})
     message(FATAL_ERROR "fxc.exe (Windows SDK) not found: CI must compile the shaders")
   else()
@@ -234,5 +270,10 @@ if(MACWIN_BITS EQUAL 64)
       COMMENT "Building the settings app tests"
       VERBATIM)
     add_test(NAME settings COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe ${CMAKE_SOURCE_DIR})
+    add_test(NAME settings-controls COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe --controls)
+    set_tests_properties(settings-controls PROPERTIES TIMEOUT 30)
+    add_test(NAME settings-writers COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe
+             --writers $<TARGET_FILE:MacWinTests>)
+    set_tests_properties(settings-writers PROPERTIES TIMEOUT 180)
   endif()
 endif()

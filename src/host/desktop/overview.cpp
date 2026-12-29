@@ -141,7 +141,7 @@ void Overview::Toggle(bool animate) {
 
     CollectWindows(monitor);
     CaptureBackground();
-    hover_ = selected_ = chosen_ = -1;
+    hover_ = selected_ = -1;
     progress_ = 0;
     wasActive_ = false;
     font_ = CreateFontW(-(int)(13 * dpiScale_), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -457,10 +457,11 @@ int Overview::HitTest(POINT pt) const {
 
 void Overview::Choose(int index) {
     if (index < 0 || index >= (int)items_.size()) return;
-    chosen_ = index;
-    // It comes to the front behind the overview, which then flies everything back.
-    SetForegroundWindow(items_[index].window);
-    StartPhase(Phase::Closing);
+    // Let Windows activate the choice once. A later click in another window
+    // during the closing animation must never be undone by Finish().
+    HWND chosen = items_[index].window;
+    if (IsWindow(chosen)) SetForegroundWindow(chosen);
+    if (hwnd_ && phase_ != Phase::Closing) StartPhase(Phase::Closing);
 }
 
 void Overview::Finish() {
@@ -468,7 +469,6 @@ void Overview::Finish() {
     for (Item& it : items_) {
         if (it.thumb) DwmUnregisterThumbnail(it.thumb);
     }
-    HWND chosen = chosen_ >= 0 && chosen_ < (int)items_.size() ? items_[chosen_].window : nullptr;
     items_.clear();
     HWND hwnd = hwnd_;
     hwnd_ = nullptr;
@@ -479,7 +479,6 @@ void Overview::Finish() {
     if (font_) DeleteObject(font_);
     sharp_ = soft_ = frame_ = nullptr;
     font_ = nullptr;
-    if (chosen && IsWindow(chosen)) SetForegroundWindow(chosen);
 }
 
 void Overview::Select(int index) {

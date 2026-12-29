@@ -159,6 +159,26 @@ internal static class GenieMath
         return ((px + jx * 0.72) / cols, (py + jy * 0.72) / rows);
     }
 
+    internal static double SignedArea((double U, double V) a, (double U, double V) b, (double U, double V) c) =>
+        (b.U - a.U) * (c.V - a.V) - (b.V - a.V) * (c.U - a.U);
+
+    internal static void ShatterUV(int tri, int cols, int rows, uint seed, Span<(double U, double V)> uv)
+    {
+        int cell = tri / 2;
+        int cx = cell % cols, cy = cell / cols;
+        var a = ShatterPoint(cx, cy, cols, rows, seed);
+        var b = ShatterPoint(cx + 1, cy, cols, rows, seed);
+        var c = ShatterPoint(cx, cy + 1, cols, rows, seed);
+        var d = ShatterPoint(cx + 1, cy + 1, cols, rows, seed);
+        double mainArea = Math.Min(SignedArea(a, b, d), SignedArea(a, d, c));
+        double otherArea = Math.Min(SignedArea(a, b, c), SignedArea(b, d, c));
+        bool flip = otherArea <= 0 || (mainArea > 0 && Rand((uint)cell, 3, seed) > 0.5);
+        bool first = tri % 2 == 0;
+        uv[0] = first || flip ? a : b;
+        uv[1] = first ? b : d;
+        uv[2] = first && flip ? d : c;
+    }
+
     /// <summary>How a piece looks at a moment: opacity, light (1 = as at rest), the glint as
     /// it faces the light, and the glow of its edges while the glass cracks.</summary>
     public readonly record struct ShardLook(double Alpha, double Light, double Glint, double Glow);
@@ -180,12 +200,7 @@ internal static class GenieMath
                                            (double U, double V) impact,
                                            Span<(double X, double Y)> pos, Span<(double U, double V)> uv)
     {
-        int cell = tri / 2;
-        int cx = cell % cols, cy = cell / cols;
-        bool flip = Rand((uint)cell, 3, seed) > 0.5;
-        int[] k = tri % 2 == 0 ? (flip ? [0, 1, 3] : [0, 1, 2]) : (flip ? [0, 3, 2] : [1, 3, 2]);
-        for (int i = 0; i < 3; i++)
-            uv[i] = ShatterPoint(cx + (k[i] & 1), cy + (k[i] >> 1), cols, rows, seed);
+        ShatterUV(tri, cols, rows, seed, uv);
         double mu = (uv[0].U + uv[1].U + uv[2].U) / 3, mv = (uv[0].V + uv[1].V + uv[2].V) / 3;
         double R(uint salt) => Rand((uint)tri, salt, seed);
 

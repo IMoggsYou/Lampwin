@@ -255,7 +255,7 @@ const float kGlideRest = 1.6f, kGlideSpeed = 30, kGlideGap = 36, kGlideFade = 12
 void Glide(Ctx& c, const std::wstring& t, IDWriteTextFormat* f, float left, float right, float baseline,
            const D2D1_COLOR_F& color) {
     const float room = right - left, width = c.Width(t, f);
-    if (width <= room + 0.5f || room <= 0 || c.s.rtl || !c.rt) {
+    if (width <= room + 0.5f || room <= 0 || c.s.rtl || !c.s.motion || !c.rt) {
         c.TextAt(t, f, left, right, baseline, color);
         return;
     }
@@ -513,8 +513,8 @@ void CallView(Ctx& c, float w, float h, std::vector<Hit>* hits) {
 
 void MirroringView(Ctx& c, float w, float h, std::vector<Hit>* hits) {
     const MirrorInfo& m = *c.s.mirror;
-    const std::wstring& title = c.T(L"host.island.mirroring");
-    const std::wstring target = !m.target.empty() ? m.target : c.T(L"host.island.mirroring.duplicate");
+    const std::wstring& title = c.T(m.duplicate ? L"host.island.mirroring" : L"host.island.wirelessDisplay");
+    const std::wstring& target = m.target.empty() && m.duplicate ? c.T(L"host.island.mirroring.duplicate") : m.target;
     const float slide = 8 * (1 - EaseOut(Phase(c.s, 0.05f, 0.35f)));
     if (!c.s.expanded) {
         // Both symbols in the slots the cover and the bars have elsewhere.
@@ -529,7 +529,9 @@ void MirroringView(Ctx& c, float w, float h, std::vector<Hit>* hits) {
     c.TextAt(title, c.Font(15, kSemibold), 64 + slide, w - 56, 36, P.text);
     c.TextAt(target, c.Font(13, kRegular), 64 + slide, w - 56, 55, P.secondary);
     c.Moving(Glyph::Display, w - 44, 24, 24, Faded(P.secondary, Phase(c.s, 0.12f, 0.2f)), Pop(c.s, 0.12f));
-    Button(c, {14, h - 54, w - 14, h - 14}, Rgb(0x0A84FF, 0.22f), c.T(L"host.island.mirroring.stop"), P.link,
+    const wchar_t* action = m.wireless ? L"host.island.openCast" :
+                            m.complex ? L"host.island.openSettings" : L"host.island.mirroring.stop";
+    Button(c, {14, h - 54, w - 14, h - 14}, Rgb(0x0A84FF, 0.22f), c.T(action), P.link,
            Action::StopMirroring, hits);
     if (hits) hits->push_back({{0, 0, w, h - 58}, Action::Toggle});
 }
@@ -541,11 +543,13 @@ void BatteryView(Ctx& c, float w, bool low) {
     const std::wstring& title = c.T(low ? L"host.island.lowBattery" : L"host.island.charging");
     // The words from the left end, the battery at the right one, the number just before it.
     const float battery = w - kPillWords - kBatteryWidth;
-    c.TextAt(title, c.Font(13, kSemibold), kPillWords + 8 * (1 - EaseOut(Phase(c.s, 0, 0.35f))), battery - 40, kLine,
+    auto* f = c.Font(13, kSemibold);
+    const float number = battery - kBatteryGap - ceilf(c.Width(Percent(100), f));
+    c.TextAt(title, f, kPillWords + 8 * (1 - EaseOut(Phase(c.s, 0, 0.35f))), number - 8, kLine,
              P.text);
     const float fill = low ? 1 : EaseOut(Phase(c.s, 0.05f, 0.85f));
     const float level = c.s.battery * fill;
-    c.TextAt(Percent((int)lroundf(level)), c.Font(13, kSemibold), battery - 60, battery - kBatteryGap, kLine, color,
+    c.TextAt(Percent((int)lroundf(level)), f, number, battery - kBatteryGap, kLine, color,
              DWRITE_TEXT_ALIGNMENT_TRAILING);
     const float blink = low && c.s.since < 1.6f ? 0.55f + 0.45f * cosf(c.s.since * 3.14159f * 2.5f) : 1;
     Battery(c, battery, kCompact / 2, level, Faded(color, blink), !low);
@@ -607,7 +611,7 @@ std::wstring Clock(INT64 seconds) {
 }
 
 bool Scrolls(widgets::Graphics& g, const Scene& s) {
-    if (s.view != View::Music || !s.media) return false;
+    if (s.view != View::Music || !s.media || !s.motion) return false;
     Ctx c(g, nullptr, s);
     if (!s.expanded) return Glides(c, s.media->title, c.Font(12.5f, kSemibold), Size(g, s).width - 2 * kPillText);
     const float room = 360 - kCardText - kCardTextEnd;
@@ -633,7 +637,8 @@ D2D1_SIZE_F Size(widgets::Graphics& g, const Scene& s) {
         }
         case View::Mirroring: {
             if (s.expanded) return {360, 136};
-            const float tw = c.Width(c.T(L"host.island.mirroring"), c.Font(12.5f, kSemibold));
+            const auto title = s.mirror && !s.mirror->duplicate ? L"host.island.wirelessDisplay" : L"host.island.mirroring";
+            const float tw = c.Width(c.T(title), c.Font(12.5f, kSemibold));
             return {FitPill(2 * kPillText + tw + 2), kCompact};
         }
         case View::Charging:
@@ -641,7 +646,7 @@ D2D1_SIZE_F Size(widgets::Graphics& g, const Scene& s) {
             IDWriteTextFormat* f = c.Font(13, kSemibold);
             const wchar_t* title = s.view == View::LowBattery ? L"host.island.lowBattery" : L"host.island.charging";
             const float tw = c.Width(c.T(title), f);
-            const float pw = c.Width(L"100%", f);
+            const float pw = ceilf(c.Width(Percent(100), f));
             return {FitPill(kPillWords + tw + 16 + pw + kBatteryGap + kBatteryWidth + kPillWords), kCompact};
         }
         case View::Silent:

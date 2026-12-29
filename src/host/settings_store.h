@@ -11,6 +11,7 @@
 #include "host/widgets/widget_config.h"
 
 struct GenieSettings {
+    bool operator==(const GenieSettings&) const = default;
     // GenieStyle: 0 modern (Potassiumuncher), 1 classic (original, the default), 2 scale
     int style = 1;
     int durationMs = 450;
@@ -29,9 +30,8 @@ struct GenieSettings {
     int unhideDurationMs = 450;
     int meshQuality = 48;
     // Window corners: radius at 100 % scaling and Figma-style smoothing in percent
-    // (0 = Windows 11's circular corner, 100 = macOS squircle) for the settings window. Every
-    // other program's windows always get the round corners Windows draws (smooth, 8 px), also
-    // the ones Windows leaves square; the genie keeps each window's own corner (see IpcServer).
+    // (0 = Windows 11's circular corner, 100 = macOS squircle) for settings and compatible
+    // custom frames. The genie keeps each window's own corner (see IpcServer).
     int cornerRadius = 15;
     int cornerSmoothing = 100;
     // The 1 px line Windows (or, on a cut window, the shade) draws around every window.
@@ -50,6 +50,7 @@ enum class CornerAction { None, Overview, Desktop, TaskView, Start, Notification
 enum Corner { kTopLeft, kTopRight, kBottomLeft, kBottomRight, kCornerCount };
 
 struct DesktopSettings {
+    bool operator==(const DesktopSettings&) const = default;
     CornerAction corners[kCornerCount] = {CornerAction::None, CornerAction::None, CornerAction::None,
                                           CornerAction::None};
     // Ctrl+Alt+Up shows the window overview (like Ctrl+Up on a Mac).
@@ -66,6 +67,7 @@ struct DesktopSettings {
 // Light by day, dark by night: Windows' colour mode and the wallpaper follow the sun (or
 // two times of day).
 struct AppearanceSettings {
+    bool operator==(const AppearanceSettings&) const = default;
     bool darkMode = false;
     bool wallpaper = false;
     std::wstring dayWallpaper, nightWallpaper;
@@ -90,6 +92,7 @@ struct HostSettings {
     bool updateAutoInstall = true;
     // Own icons for programs (the settings app's App icons page manages the files).
     bool appIcons = true;
+    json::Value iconAssignments;
     GenieSettings genie;
     widgets::Config widgets;
     DesktopSettings desktop;
@@ -97,23 +100,36 @@ struct HostSettings {
     island::Config island;
 };
 
+struct SettingsChanges {
+    bool language, policy, frames, publish, tray, widgets, island, desktop, appearance;
+    SettingsChanges(const HostSettings& before, const HostSettings& after);
+};
+
+bool ProgramListFits(const std::vector<std::wstring>& items);
+
 // settings.json (%APPDATA%\MacWin) <-> HostSettings <-> shared section read by the DLLs.
 class SettingsStore {
 public:
+    SettingsStore() = default;
+    explicit SettingsStore(std::wstring path) : path_(std::move(path)) {}
     // Creates the shared section; `sa` decides who may open it (see elevation.h).
     bool Create(uint32_t hostInstance, SECURITY_ATTRIBUTES* sa);
     // File only (no shared section): for one-off command-line edits.
     void InitPath();
+    // Installer exit codes. A read-only probe never creates a welcome file or migrates a profile.
+    enum class UpdateChoice { Automatic = 10, Manual = 11, Disabled = 12, Unknown = 13 };
+    UpdateChoice ReadUpdateChoice() const;
     void SetIpcWindow(HWND hwnd);
-    // Missing or broken file: defaults (a missing file is written out). Settings from
-    // an older version are brought up to date (and saved).
-    void Load();
+    // Only a missing file on first use creates defaults. Failed reads leave the
+    // last good model intact and block writes until a successful reload.
+    bool Load();
     // Keys this version doesn't know (written by a newer one) are kept.
-    bool Save() const;
+    bool Save();
     void Publish();
     // Publishes enabled = false without touching the file (used while shutting down).
     void PublishDisabled();
     HostSettings& Get() { return s_; }
+    const HostSettings& Baseline() const { return baseline_; }
     // Windows' animation effects (SPI_GETCLIENTAREAANIMATION), read at start and when they
     // change; publish afterwards.
     void SetSystemAnimations(bool on) { systemAnimations_ = on; }
@@ -128,6 +144,11 @@ public:
     uint32_t Instance() const { return instance_; }
 
 private:
+    bool SaveDocument(bool create);
+    void Decode(const json::Value& root);
+    json::Value Encode(const HostSettings& s) const;
+    HostSettings baseline_;
+    bool loaded_ = false;
     void Write(bool enabled);
 
     HANDLE map_ = nullptr;

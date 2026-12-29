@@ -20,6 +20,11 @@ Please report it **privately**. Do not open a public issue, pull request or disc
 2. Describe the problem, the affected version, your Windows version and build, the
    steps to reproduce it, and what an attacker could achieve. A proof of concept helps.
 
+Keep crash dumps, configuration exports and full logs out of public issues.
+A dump can contain another application's memory. For reports about a download,
+include its release URL and SHA-256 digest. Leave the installer unopened if
+the digest differs from the release. See [verification](docs/SIGNING.md).
+
 **What to expect:** an acknowledgement within 7 days and a first assessment within
 14 days. Fixes are developed in private and released as soon as they are ready; the
 target is within 90 days of the report. You are credited in the release notes and the

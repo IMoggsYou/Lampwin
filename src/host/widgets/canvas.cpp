@@ -125,7 +125,7 @@ void Surface::Free() {
 }
 
 bool Surface::Resize(Graphics& g, int width, int height) {
-    if (width == width_ && height == height_ && dc_) return true;
+    if (width == width_ && height == height_ && dc_ && target_) return true;
     Free();
     if (width <= 0 || height <= 0) return false;
     BITMAPINFO bi = {};

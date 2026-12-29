@@ -4,7 +4,7 @@
 #pragma once
 #include <windows.h>
 #include <string>
-#include <thread>
+#include "host/window_worker.h"
 #include "host/widgets/widget_draw.h"
 
 // The island: a black pill at the top of the screen showing what goes on - music, a call,
@@ -29,6 +29,12 @@ enum Request : WPARAM {
     kOpen = 1,   // lParam: std::wstring* to open as the user (Windows' settings pages)
 };
 
+struct ConfigUpdate {
+    Config config;
+    widgets::Texts texts;
+    bool rtl = false;
+};
+
 class IslandHost {
 public:
     ~IslandHost() { Stop(); }
@@ -37,12 +43,13 @@ public:
     // New settings, texts or language (main thread). Starts the thread when the island is
     // on and stops it when it is off.
     void Apply(const Config& config, const widgets::Texts& texts, bool rtl);
-    void Stop();
+    void ForegroundChanged();
+    void Stop() { worker_.Stop(); }
+    bool Busy() const { return worker_.Busy(); }
+    void OnMessage(WPARAM request, LPARAM value) { worker_.OnMessage(request, value); }
 
 private:
-    HWND notify_ = nullptr;
-    UINT msg_ = 0;
-    std::thread thread_;
+    WindowWorker<ConfigUpdate> worker_;
 };
 
 // `MacWin.exe --island-snapshot <dir> [--lang <code>]`: every view of the island with

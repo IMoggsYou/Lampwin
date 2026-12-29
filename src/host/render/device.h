@@ -7,10 +7,14 @@
 #include <dxgi1_2.h>
 #include <dcomp.h>
 #include <memory>
+#include <atomic>
+#include <future>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 #include "host/com.h"
+#include "host/render/device_retry.h"
+#include "host/render/present_stats.h"
 #include "host/render/genie_effect.h"
 #include "host/snapshot_cache.h"
 
@@ -40,6 +44,17 @@ struct GenieJob {
     HANDLE hDone = nullptr;
     HANDLE hRevealed = nullptr;
     LARGE_INTEGER requestedAt = {};
+
+    // Host-only diagnostics. Timestamps share the test client's QPC clock. Zero
+    // means the corresponding stage was never observed for this specific request.
+    struct {
+        DWORD pid = 0;
+        unsigned kind = 0;
+        int captureMs = -1;
+        LARGE_INTEGER queued = {}, started = {}, draw = {}, present = {}, revealed = {};
+        int presents = 0, otherStatus = 0;
+        const wchar_t* decision = L"rejected";
+    } trace;
 };
 
 class Renderer {
@@ -49,6 +64,7 @@ public:
 
     // Free-threaded device for snapshot uploads from other threads.
     ComPtr<ID3D11Device> Device();
+    void CheckDevice();
 
     // Accepted jobs per window (queued, waiting for a taskbar lookup, or animating).
     // A request for an active window never needs a new snapshot or a fresh start: it
@@ -98,8 +114,9 @@ private:
         bool firstPending = false;
         int frames = 0;
         int reversals = 0;
-        double cpuMs = 0;
-        double firstFrameMs = -1;
+        double drawMs = 0;
+        double firstPresentMs = -1;
+        PresentStats stats;
     };
     // A job whose direction was overridden. A superseded restore is released only once
     // the window is minimized again, so its DLL never reveals the window too early.
@@ -109,7 +126,7 @@ private:
         LARGE_INTEGER since;
     };
 
-    void ThreadMain(HANDLE ready, bool* ok);
+    void ThreadMain(std::promise<bool> ready);
     // The GPU device: hardware first, WARP (the CPU) if any step fails on it.
     bool CreateDevice();
     bool CreateDeviceOn(D3D_DRIVER_TYPE type);
@@ -123,6 +140,7 @@ private:
     bool PrepareSnapshot(GenieJob* job, SnapshotCache::Entry* out);
     Slot* AcquireSlot(int w, int h);
     void DropSlot(Slot* s);
+    void ReportStats(PresentStats& stats, HWND hwnd);
     bool SetupSlot(Slot* s);
     bool CreateSlotTargets(Slot* s);
     Anim* FindAnim(HWND hwnd);
@@ -142,7 +160,8 @@ private:
 
     std::thread thread_;
     HANDLE wake_ = nullptr;
-    volatile bool stop_ = false;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> checkDevice_{false};
 
     SRWLOCK queueLock_ = SRWLOCK_INIT;
     std::vector<GenieJob*> queue_;
@@ -164,7 +183,7 @@ private:
     std::unordered_map<int, ComPtr<ID3D11Buffer>> grids_;
     UINT msaaCount_ = 1;
     bool warp_ = false;
-    bool broken_ = false;   // no device could be made again: every job fails over to Windows
+    DeviceRetry retry_;
 
     typedef DWORD(WINAPI* WaitClock_t)(UINT, const HANDLE*, DWORD);
     WaitClock_t waitClock_ = nullptr;

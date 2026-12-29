@@ -11,23 +11,9 @@
 #include "common/shadow_look.h"
 #include "genie_hlsl.h"
 #include "host/log.h"
+#include "host/render/shader_constants.h"
 
 namespace {
-
-struct alignas(16) GenieConstants {
-    float win[4];
-    float icon[4];
-    float canvas[4];
-    float params[4];
-    float tex[4];
-    float shadow[4];
-    float shadow2[4];
-    float pieces[4];   // shatter / fragments: impact u, v
-};
-
-struct alignas(16) PrepConstants {
-    int prep[4];
-};
 
 LRESULT CALLBACK GhostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -69,22 +55,32 @@ void SignalAndClose(HANDLE* h) {
 // ---------------------------------------------------------------------------
 
 bool Renderer::Start() {
-    QueryPerformanceFrequency(&qpcFreq_);
+    if (thread_.joinable() || !QueryPerformanceFrequency(&qpcFreq_)) return false;
+    stop_ = false;
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    bool ok = false;
-    thread_ = std::thread([this, ready, &ok] { ThreadMain(ready, &ok); });
-    WaitForSingleObject(ready, INFINITE);
-    CloseHandle(ready);
-    return ok;
+    if (!wake_) {
+        Log(L"render: could not create wake event (%lu)", GetLastError());
+        return false;
+    }
+    try {
+        // The worker owns its result until it is delivered. A failed initialization
+        // can never leave a worker holding a pointer into this stack frame.
+        std::promise<bool> ready;
+        auto result = ready.get_future();
+        thread_ = std::thread(&Renderer::ThreadMain, this, std::move(ready));
+        if (result.get()) return true;
+    } catch (const std::exception& e) {
+        Log(L"render: starting thread failed (%hs)", e.what());
+    }
+    Stop();
+    return false;
 }
 
 void Renderer::Stop() {
-    if (!thread_.joinable()) return;
     stop_ = true;
-    SetEvent(wake_);
-    thread_.join();
-    CloseHandle(wake_);
+    if (wake_) SetEvent(wake_);
+    if (thread_.joinable()) thread_.join();
+    if (wake_) CloseHandle(wake_);
     wake_ = nullptr;
 }
 
@@ -93,6 +89,11 @@ ComPtr<ID3D11Device> Renderer::Device() {
     ComPtr<ID3D11Device> d = device_;
     ReleaseSRWLockShared(&deviceLock_);
     return d;
+}
+
+void Renderer::CheckDevice() {
+    checkDevice_ = true;
+    if (wake_) SetEvent(wake_);
 }
 
 void Renderer::Retain(HWND hwnd) {
@@ -109,7 +110,13 @@ bool Renderer::IsActive(HWND hwnd) {
 }
 
 void Renderer::Submit(GenieJob* job) {
+    if (job->trace.pid) QueryPerformanceCounter(&job->trace.queued);
     AcquireSRWLockExclusive(&queueLock_);
+    if (stop_) {
+        ReleaseSRWLockExclusive(&queueLock_);
+        FailJob(job);
+        return;
+    }
     queue_.push_back(job);
     ReleaseSRWLockExclusive(&queueLock_);
     SetEvent(wake_);
@@ -127,6 +134,16 @@ void Renderer::FinishWaiter(GenieJob* job) {
 }
 
 void Renderer::ReleaseJob(GenieJob* job) {
+    const auto& d = job->trace;
+    if (d.pid) {
+        LARGE_INTEGER end;
+        QueryPerformanceCounter(&end);
+        Log(L"trace=anim pid=%lu hwnd=%p kind=%u decision=%ls freq=%lld capture_ms=%d ipc=%lld queue=%lld "
+            L"start=%lld draw=%lld present=%lld count=%d other=%d reveal=%lld end=%lld",
+            d.pid, (void*)job->hwnd, d.kind, d.decision, qpcFreq_.QuadPart, d.captureMs, job->requestedAt.QuadPart,
+            d.queued.QuadPart, d.started.QuadPart, d.draw.QuadPart, d.present.QuadPart, d.presents, d.otherStatus,
+            d.revealed.QuadPart, end.QuadPart);
+    }
     if (job->hFirst) CloseHandle(job->hFirst);
     if (job->hDone) CloseHandle(job->hDone);
     if (job->hRevealed) CloseHandle(job->hRevealed);
@@ -141,7 +158,7 @@ void Renderer::ReleaseJob(GenieJob* job) {
 // Render thread
 // ---------------------------------------------------------------------------
 
-void Renderer::ThreadMain(HANDLE ready, bool* ok) {
+void Renderer::ThreadMain(std::promise<bool> ready) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -151,27 +168,43 @@ void Renderer::ThreadMain(HANDLE ready, bool* ok) {
     wc.lpszClassName = MACWIN_GHOST_WNDCLASS;
     RegisterClassExW(&wc);
 
-    *ok = CreateDevice();
-    SetEvent(ready);
-    if (!*ok) return;
+    bool ok = CreateDevice();
+    ready.set_value(ok);
+    if (!ok) {
+        DestroyDevice();
+        return;
+    }
 
     while (!stop_) {
         std::vector<GenieJob*> jobs;
         AcquireSRWLockExclusive(&queueLock_);
         jobs.swap(queue_);
         ReleaseSRWLockExclusive(&queueLock_);
-        if (!jobs.empty() && DeviceLost()) RecoverDevice();
+        if ((checkDevice_.exchange(false) || !jobs.empty()) && DeviceLost()) RecoverDevice();
+        if (retry_.Timeout(GetTickCount64()) == 0 && !stop_) {
+            if (CreateDevice()) {
+                retry_.Ready();
+                Log(L"render: device ready again");
+            } else {
+                DestroyDevice();
+                retry_.Failed(GetTickCount64());
+            }
+        }
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         for (GenieJob* j : jobs) {
-            if (broken_) FailJob(j);
+            if (retry_.Pending()) FailJob(j);
             else StartJob(j, now);
         }
 
         PumpMessages();
         if (anims_.empty() && superseded_.empty()) {
             // Idle: sleep until a job arrives (no polling, no timer).
-            MsgWaitForMultipleObjectsEx(1, &wake_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            const DWORD timeout = retry_.Timeout(GetTickCount64());
+            if (MsgWaitForMultipleObjectsEx(1, &wake_, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
+                Log(L"render: message wait failed (%lu)", GetLastError());
+                stop_ = true;
+            }
             continue;
         }
 
@@ -184,14 +217,18 @@ void Renderer::ThreadMain(HANDLE ready, bool* ok) {
         ProcessSuperseded(now, false);
         if (anims_.empty()) {
             // Only superseded jobs left, waiting for their window to settle.
-            MsgWaitForMultipleObjectsEx(1, &wake_, 15, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (superseded_.empty()) continue;
+            if (MsgWaitForMultipleObjectsEx(1, &wake_, 15, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
+                Log(L"render: waiter failed (%lu)", GetLastError());
+                stop_ = true;
+            }
             continue;
         }
         dcomp_->Commit();
 
         if (!WaitForTick()) continue;   // woken by a new job, not by the compositor
 
-        // Everything presented before this tick is on screen now.
+        // A compositor tick is the hand-off point, not proof of a displayed frame.
         for (size_t i = 0; i < anims_.size();) {
             Anim* a = anims_[i].get();
             if (a->firstPending) {
@@ -346,18 +383,9 @@ void Renderer::RecoverDevice() {
     slots_.clear();
     cache_.Clear();
     DestroyDevice();
-    // A driver that is being updated or reset can take a few seconds to come back.
-    for (int attempt = 0; attempt < 8 && !stop_; ++attempt) {
-        if (CreateDevice()) {
-            broken_ = false;
-            Log(L"render: device ready again");
-            return;
-        }
-        DestroyDevice();
-        WaitForSingleObject(wake_, 250u << (attempt < 4 ? attempt : 4));
-    }
-    broken_ = true;
-    Log(L"render: no graphics device; windows keep the standard animations until MacWin restarts");
+    // Let the message loop handle retries. IPC must never wait for the GPU
+    // and a long driver reset must not leave the renderer permanently asleep.
+    retry_.Lost(GetTickCount64());
 }
 
 void Renderer::DestroyDevice() {
@@ -532,7 +560,8 @@ bool Renderer::PrepareSnapshot(GenieJob* job, SnapshotCache::Entry* out) {
 }
 
 bool Renderer::SetupSlot(Slot* s) {
-    s->hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST |
+    s->hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+                                  WS_EX_TOPMOST |
                                   WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                               MACWIN_GHOST_WNDCLASS, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr,
                               GetModuleHandleW(nullptr), nullptr);
@@ -649,6 +678,24 @@ void Renderer::DropSlot(Slot* s) {
     }
 }
 
+void Renderer::ReportStats(PresentStats& stats, HWND hwnd) {
+    if (!TraceAnimations()) return;
+    DWM_TIMING_INFO timing = {sizeof(timing)};
+    const auto period = SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) ? timing.qpcRefreshPeriod : 0;
+    size_t busyBytes = 0, freeBytes = 0;
+    for (const auto& s : slots_) {
+        // Nominal BGRA payload of two back buffers and the optional multisample target.
+        const size_t bytes = (size_t)s->allocW * s->allocH * 4 * (2 + (s->msaa ? msaaCount_ : 0));
+        (s->busy ? busyBytes : freeBytes) += bytes;
+    }
+    stats.Sort();
+    Log(L"trace=pacing hwnd=%p type=window intervals=%zu overflow=%u p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f "
+        L"period_ms=%.3f long=%d slots=%zu busy_bytes=%zu free_bytes=%zu", (void*)hwnd,
+        stats.intervals.size(), stats.overflow, Ms(stats.Percentile(50)),
+        Ms(stats.Percentile(95)), Ms(stats.Percentile(99)), Ms(period), stats.LongIntervals(period),
+        slots_.size(), busyBytes, freeBytes);
+}
+
 Renderer::Anim* Renderer::FindAnim(HWND hwnd) {
     for (auto& a : anims_) {
         if (a->hwnd == hwnd) return a.get();
@@ -657,14 +704,14 @@ Renderer::Anim* Renderer::FindAnim(HWND hwnd) {
 }
 
 void Renderer::StartJob(GenieJob* job, LARGE_INTEGER now) {
+    if (job->trace.pid) QueryPerformanceCounter(&job->trace.started);
     if (Anim* running = FindAnim(job->hwnd)) {
-        // A closing window's genie is never turned around (the window is going away), and
-        // a close meeting a running genie is left to Windows. Nor are flying pieces: a
-        // window minimized while its pieces fly together (or it zooms open) just appears.
-        if (running->params.closing || job->params.closing || IsPointStyle(running->params.style)) {
+        // A final close owns its snapshot even when the real window no longer exists.
+        if (running->params.closing || job->params.closing) {
             FailJob(job);
             return;
         }
+        job->trace.decision = job->rising == running->rising ? L"join" : L"reverse";
         Retarget(running, job, now);
         return;
     }
@@ -700,6 +747,7 @@ void Renderer::StartJob(GenieJob* job, LARGE_INTEGER now) {
     SetWindowPos(s->hwnd, a->insertAfter, g.canvasLeft, g.canvasTop, g.canvasWidth, g.canvasHeight,
                  SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     a->start = now;
+    job->trace.decision = L"new";
     a->waiters.push_back(job);
     anims_.push_back(std::move(a));
 }
@@ -708,8 +756,8 @@ void Renderer::StartJob(GenieJob* job, LARGE_INTEGER now) {
 // it is still minimizing, minimize again while it is still coming back, ...).
 //  - same direction: the job just waits for the running genie,
 //  - opposite direction: the genie turns around from exactly where it is. Both time
-//    curves are symmetric (f(1 - x) = 1 - f(x)), so continuing at raw progress 1 - r
-//    lands on the very same frame: no jump, no restart, any number of times.
+//    directions share one parametric path. GenieProgress replays even asymmetric
+//    openings at the same coordinate, preserving the original shard layout.
 void Renderer::Retarget(Anim* a, GenieJob* job, LARGE_INTEGER now) {
     job->raw.reset();   // the running genie keeps its snapshot
     double r = 1.0;
@@ -740,7 +788,7 @@ void Renderer::Retarget(Anim* a, GenieJob* job, LARGE_INTEGER now) {
     }
     a->waiters.push_back(job);
     a->rising = job->rising;
-    a->durationMs = job->durationMs;
+    if (!IsPointStyle(a->params.style)) a->durationMs = job->durationMs;
     a->start.QuadPart = now.QuadPart - Ticks((1.0 - r) * a->durationMs);
     a->phase = Anim::kRunning;
     a->reversals++;
@@ -770,9 +818,7 @@ void Renderer::StepAnim(Anim* a, LARGE_INTEGER now) {
         double elapsed = Ms(now.QuadPart - a->start.QuadPart);
         bool last = elapsed >= a->durationMs;
         float raw = (float)fmin(elapsed / (double)a->durationMs, 1.0);
-        float eased = GenieEase(a->params, raw);
-        // Minimize runs 0 -> 1, restore 1 -> 0: the same warp played in reverse.
-        float t = a->rising ? 1.0f - eased : eased;
+        const float t = GenieProgress(a->params, a->rising, raw);
 
         // A collapsed mesh is never presented: the ghost stays hidden until the
         // first real frame (restore) or holds its last good frame (minimize).
@@ -786,7 +832,6 @@ void Renderer::StepAnim(Anim* a, LARGE_INTEGER now) {
                              SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
                 a->shown = true;
                 a->firstPending = true;
-                a->firstFrameMs = Ms(now.QuadPart - a->requestedAt.QuadPart);
             }
         }
         if (last) {
@@ -802,7 +847,10 @@ void Renderer::StepAnim(Anim* a, LARGE_INTEGER now) {
         // so there is never a gap between the two.
         bool revealed = !a->rising;
         for (GenieJob* w : a->waiters) {
-            if (w->hRevealed && WaitForSingleObject(w->hRevealed, 0) == WAIT_OBJECT_0) revealed = true;
+            if (w->hRevealed && WaitForSingleObject(w->hRevealed, 0) == WAIT_OBJECT_0) {
+                revealed = true;
+                if (w->trace.pid) QueryPerformanceCounter(&w->trace.revealed);
+            }
         }
         if (revealed || Ms(now.QuadPart - a->doneAt.QuadPart) > 150.0) a->phase = Anim::kRetire;
     }
@@ -811,6 +859,11 @@ void Renderer::StepAnim(Anim* a, LARGE_INTEGER now) {
 bool Renderer::Draw(Anim* a, float t) {
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
+    if (TraceAnimations()) {
+        for (auto* w : a->waiters) {
+            if (!w->trace.draw.QuadPart) w->trace.draw = t0;
+        }
+    }
     Slot* s = a->slot;
     const GenieParams& g = a->params;
 
@@ -924,8 +977,19 @@ bool Renderer::Draw(Anim* a, float t) {
         return false;
     }
     QueryPerformanceCounter(&t1);
+    if (hr == S_OK && a->firstPresentMs < 0) a->firstPresentMs = Ms(t1.QuadPart - a->requestedAt.QuadPart);
+    if (TraceAnimations()) {
+        if (hr == S_OK) a->stats.Record(t1.QuadPart);
+        for (auto* w : a->waiters) {
+            if (hr == S_OK) {
+                if (!w->trace.presents++) w->trace.present = t1;
+            } else {
+                ++w->trace.otherStatus;
+            }
+        }
+    }
     a->frames++;
-    a->cpuMs += Ms(t1.QuadPart - t0.QuadPart);
+    a->drawMs += Ms(t1.QuadPart - t0.QuadPart);
     return true;
 }
 
@@ -939,7 +1003,7 @@ void Renderer::RetireAnim(Anim* a) {
         }
         a->slot = nullptr;
     }
-    Log(L"anim %p %ls (%ls): %d frames, %d reversal(s), %.3f ms CPU/frame, first frame %.1f ms after request",
+    Log(L"anim %p %ls (%ls): %d frames, %d reversal(s), %.3f ms elapsed/draw, IPC to first Present(S_OK) %.2f ms",
         (void*)a->hwnd, a->params.closing ? L"close" : (a->rising ? L"restore/open" : L"minimize"),
         a->params.style == kGenieClassic   ? L"classic"
         : a->params.style == kGenieScale   ? L"scale"
@@ -948,13 +1012,14 @@ void Renderer::RetireAnim(Anim* a) {
         : a->params.style == kGenieZoom      ? L"zoom"
                                              : L"modern",
         a->frames, a->reversals,
-        a->frames ? a->cpuMs / a->frames : 0.0, a->firstFrameMs);
+        a->frames ? a->drawMs / a->frames : 0.0, a->firstPresentMs);
     // Ended minimized: keep the snapshot for the matching restore.
     if (!a->rising && !a->params.closing && a->snap.srv && IsWindow(a->hwnd)) {
         cache_.Put(a->hwnd, std::move(a->snap));
     }
     for (GenieJob* w : a->waiters) FinishWaiter(w);
     a->waiters.clear();
+    ReportStats(a->stats, a->hwnd);
 }
 
 void Renderer::AbortAll() {

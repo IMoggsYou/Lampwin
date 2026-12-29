@@ -23,10 +23,8 @@ public sealed class NavItem
     public required string Id { get; init; }
     public required string TitleKey { get; init; }
     public required Brush Tint { get; init; }
-    /// <summary>Lampwin's own icon (Theme/Icons.xaml): a 24 x 24 shape, drawn white on the tile.</summary>
-    public required Geometry Icon { get; init; }
-    /// <summary>A part of the icon drawn fainter, if it has one.</summary>
-    public Geometry? IconFaint { get; init; }
+    /// <summary>Lampwin's vector artwork on a 24 x 24 grid (Theme/Icons.xaml).</summary>
+    public required Drawing Icon { get; init; }
     public required Func<UserControl> Create { get; init; }
 
     public string Title => Loc.T(TitleKey);
@@ -63,67 +61,67 @@ public partial class MainWindow : Window
             new()
             {
                 Id = "animations", TitleKey = "settings.nav.animations",
-                Tint = Gradient("#FF2F7BFF", "#FF8A4FF0"), Create = () => new AnimationsPage(),
+                Tint = Gradient("#FF4A9DFF", "#FF6132E6"), Create = () => new AnimationsPage(),
                 Icon = IconShape("Icon.Animations"),
             },
             new()
             {
                 Id = "corners", TitleKey = "settings.nav.corners",
-                Tint = Gradient("#FF34C759", "#FF1F9E46"), Create = () => new CornersPage(),
-                Icon = IconShape("Icon.Corners"), IconFaint = IconShape("Icon.CornersFaint"),
+                Tint = Gradient("#FF42D787", "#FF00964F"), Create = () => new CornersPage(),
+                Icon = IconShape("Icon.Corners"),
             },
             new()
             {
                 Id = "widgets", TitleKey = "settings.nav.widgets",
-                Tint = Gradient("#FF33B5F5", "#FF0A7AFF"), Create = () => new WidgetsPage(),
+                Tint = Gradient("#FF32C8F6", "#FF0065E8"), Create = () => new WidgetsPage(),
                 Icon = IconShape("Icon.Widgets"),
             },
             new()
             {
                 Id = "island", TitleKey = "settings.nav.island",
-                Tint = Gradient("#FF48484A", "#FF1C1C1E"), Create = () => new IslandPage(),
+                Tint = Gradient("#FF6357A5", "#FF161526"), Create = () => new IslandPage(),
                 Icon = IconShape("Icon.Island"),
             },
             new()
             {
                 Id = "desktop", TitleKey = "settings.nav.desktop",
-                Tint = Gradient("#FF5AC8FA", "#FF2F7BFF"), Create = () => new DesktopPage(),
+                Tint = Gradient("#FF54C7FF", "#FF3254D9"), Create = () => new DesktopPage(),
                 Icon = IconShape("Icon.Desktop"),
             },
             new()
             {
                 Id = "icons", TitleKey = "settings.nav.icons",
-                Tint = Gradient("#FFFF9F0A", "#FFFF5E3A"), Create = () => new AppIconsPage(),
+                Tint = Gradient("#FFFFB538", "#FFF14A20"), Create = () => new AppIconsPage(),
                 Icon = IconShape("Icon.AppIcons"),
             },
             new()
             {
                 Id = "general", TitleKey = "settings.nav.general",
-                Tint = Gradient("#FF9A9AA1", "#FF6F6F76"), Create = () => new GeneralPage(),
+                Tint = Gradient("#FF9DAFC4", "#FF4C576D"), Create = () => new GeneralPage(),
                 Icon = IconShape("Icon.General"),
             },
             new()
             {
                 Id = "exclusions", TitleKey = "settings.nav.exclusions",
-                Tint = Gradient("#FFFF6A5F", "#FFE5352B"), Create = () => new ExclusionsPage(),
+                Tint = Gradient("#FFFF7367", "#FFDB1832"), Create = () => new ExclusionsPage(),
                 Icon = IconShape("Icon.Exclusions"),
             },
             new()
             {
                 Id = "privacy", TitleKey = "settings.nav.privacy",
-                Tint = Gradient("#FF4C9BFF", "#FF2B63E0"), Create = () => new PrivacyPage(),
+                Tint = Gradient("#FF417AF2", "#FF1836B0"), Create = () => new PrivacyPage(),
                 Icon = IconShape("Icon.Privacy"),
             },
             new()
             {
                 Id = "tweaks", TitleKey = "settings.nav.tweaks",
-                Tint = Gradient("#FF8E8E93", "#FF48484A"), Create = () => new PrivacyPage(SwitchSet.Tweaks),
+                Tint = Gradient("#FF0AC9C2", "#FF007994"), Create = () => new PrivacyPage(SwitchSet.Tweaks),
                 Icon = IconShape("Icon.Tweaks"),
             },
             new()
             {
                 Id = "about", TitleKey = "settings.nav.about",
-                Tint = Gradient("#FF7D7AFF", "#FF5856D6"), Create = () => new AboutPage(),
+                Tint = Gradient("#FFAA83FF", "#FF5838CC"), Create = () => new AboutPage(),
                 Icon = IconShape("Icon.About"),
             },
         };
@@ -197,7 +195,18 @@ public partial class MainWindow : Window
             _store.FinishWelcome();
             OfferUpdate();
         };
-        Closing += (_, _) => _store.Flush();
+        _store.SaveFailed += () =>
+            MessageBox.Show(this, Loc.T("settings.error.unsaved"), Project.Name, MessageBoxButton.OK,
+                            MessageBoxImage.Warning, MessageBoxResult.OK,
+                            Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None);
+        Closing += (_, e) =>
+        {
+            if (e.Cancel || _store.Flush()) return;
+            e.Cancel = MessageBox.Show(this, Loc.T("settings.error.discard"), Project.Name, MessageBoxButton.YesNo,
+                                       MessageBoxImage.Warning, MessageBoxResult.No,
+                                       Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None)
+                       != MessageBoxResult.Yes;
+        };
 
         _statusPoll.Tick += (_, _) => UpdateStatus();
         _statusPoll.Start();
@@ -284,7 +293,7 @@ public partial class MainWindow : Window
         bool running = HostControl.IsRunning;
         StatusDot.SetResourceReference(Shape.FillProperty, running ? "Brush.Good" : "Brush.Bad");
         StatusText.Text = Loc.T(running ? "settings.status.running" : "settings.status.stopped");
-        StatusPill.Cursor = running ? null : System.Windows.Input.Cursors.Hand;
+        StatusPill.IsEnabled = !running;
         if (IsLoaded) OfferUpdate();
     }
 
@@ -320,9 +329,9 @@ public partial class MainWindow : Window
         if (!UpdateSheet.IsOpen) UpdateSheet.Show(update);
     }
 
-    private void StatusPill_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void StatusPill_Click(object sender, RoutedEventArgs e)
     {
-        if (!HostControl.IsRunning) HostControl.Start();
+        if (_snapshotDir is null && !HostControl.IsRunning) HostControl.Start();
     }
 
     // macOS-like appearance: a quick fade with a slight zoom.
@@ -348,13 +357,25 @@ public partial class MainWindow : Window
         PageHost.Content = page;
         Scroller.ScrollToTop();
 
-        // Page transition: fade in while sliding up a few pixels.
-        if (!Motion.On) return;
+        // Continue from the visible position during rapid keyboard navigation.
+        if (!Motion.On)
+        {
+            PageHost.BeginAnimation(OpacityProperty, null);
+            PageShift.BeginAnimation(TranslateTransform.YProperty, null);
+            return;
+        }
         BounceIcon(item);
         var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-        PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+        bool interrupting = PageShift.Y > 0;
+        double alpha = interrupting ? PageHost.Opacity : 0.72;
+        double y = interrupting ? PageShift.Y : 6;
+        PageHost.BeginAnimation(OpacityProperty, new ControlTransition
+        {
+            From = alpha, To = 1, Duration = TimeSpan.FromMilliseconds(140), FillBehavior = FillBehavior.Stop
+        });
         PageShift.BeginAnimation(TranslateTransform.YProperty,
-                                 new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(360)) { EasingFunction = ease });
+                                 new ControlTransition { From = y, To = 0, Duration = TimeSpan.FromMilliseconds(220),
+                                                         EasingFunction = ease, FillBehavior = FillBehavior.Stop });
     }
 
     // The chosen page's icon gives a little bounce, like an icon tapped on iOS.
@@ -368,9 +389,11 @@ public partial class MainWindow : Window
             scale = new ScaleTransform();
             tile.RenderTransform = scale;
         }
-        var bounce = new DoubleAnimation(0.78, 1, TimeSpan.FromMilliseconds(420))
+        var bounce = new ControlTransition
         {
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.7 },
+            From = scale.ScaleX == 1 ? 0.92 : scale.ScaleX, To = 1,
+            Duration = TimeSpan.FromMilliseconds(260), FillBehavior = FillBehavior.Stop,
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 },
         };
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, bounce);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, bounce);
@@ -406,12 +429,27 @@ public partial class MainWindow : Window
     private async Task RunSnapshots(string dir)
     {
         Directory.CreateDirectory(dir);
+        var pages = _items.Select((item, index) => (item.Id, File: $"page{index}.png"))
+                          .ToDictionary(entry => entry.Id, entry => entry.File);
+        await File.WriteAllTextAsync(System.IO.Path.Combine(dir, "pages.json"),
+                                     System.Text.Json.JsonSerializer.Serialize(pages));
+        bool scaleMatrix = Environment.GetCommandLineArgs().Contains("--snapshot-scales");
         await Task.Delay(300);
         for (int i = 0; i < _items.Count; i++)
         {
             Nav.SelectedIndex = i;
             await Task.Delay(i == 0 ? 400 : 1100);
             await Capture(dir, $"page{i}.png");
+            if (scaleMatrix)
+            {
+                // Render the live WPF drawing tree at each target density. This
+                // does not change Windows DPI or simulate a monitor transition.
+                foreach (int percent in new[] { 100, 125, 150, 175, 200 })
+                {
+                    var target = new DpiScale(percent / 100.0, percent / 100.0);
+                    await Capture(dir, $"scale-{percent}-page{i}.png", target);
+                }
+            }
             if (Scroller.ScrollableHeight > 0)
             {
                 Scroller.ScrollToEnd();   // SmoothScroll animates there
@@ -465,11 +503,12 @@ public partial class MainWindow : Window
           under the desktop widgets; the animation now covers them from the first frame.
         """;
 
-    private async Task Capture(string dir, string name)
+    private async Task Capture(string dir, string name, DpiScale? density = null)
     {
         {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            int w = (int)(Root.ActualWidth * dpi.DpiScaleX), h = (int)(Root.ActualHeight * dpi.DpiScaleY);
+            var dpi = density ?? VisualTreeHelper.GetDpi(this);
+            int w = (int)Math.Round(Root.ActualWidth * dpi.DpiScaleX);
+            int h = (int)Math.Round(Root.ActualHeight * dpi.DpiScaleY);
             // Root rendered directly (a VisualBrush would drop the 3D preview), then laid
             // over a plain color standing in for the desktop, so the corners show.
             var content = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
@@ -494,7 +533,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static Geometry IconShape(string key) => (Geometry)Application.Current.FindResource(key);
+    private static Drawing IconShape(string key) => (Drawing)Application.Current.FindResource(key);
 
     private static Brush Gradient(string top, string bottom)
     {

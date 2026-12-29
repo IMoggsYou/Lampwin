@@ -1,129 +1,181 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
-"""Builds the README images in docs/media from settings-window snapshots.
+"""Publish the gallery from one verified, local Build snapshot directory.
 
-    MacWin.Settings.exe --snapshot <shots>\\en-light --lang en --theme light --transparent
-    (also en-dark --theme dark, and ja, ar, hi, pl light), --export-icon <shots>\\icon.png
-    MacWin.exe --widget-snapshot <shots>\\widgets-dark --lang en --theme dark
-    python tools/media/compose.py <shots>
+    python tools/media/compose.py build/snapshots
+    python tools/media/compose.py build/snapshots --out build/gallery
 
-Take the snapshots while MacWin (Lampwin) is running (the sidebar shows its state), with a few
-icons given to programs on the App Icons page.
+Requires Python 3.10+, Pillow, Windows' Segoe UI fonts and FFmpeg.
+There is no running host or access to a personal profile.
 """
+import argparse
+import hashlib
+import json
+import math
 import os
-import sys
-
+from pathlib import Path
+import subprocess
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-SHOTS = sys.argv[1]
-OUT = os.path.join(os.path.dirname(__file__), "..", "..", "docs", "media")
-FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+ROOT = Path(__file__).resolve().parents[2]
+FONTS = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+LANCZOS = Image.Resampling.LANCZOS
 
 
-def font(name, size):
-    return ImageFont.truetype(os.path.join(FONTS, name), size)
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def gradient(w, h, stops, blobs=()):
-    """Diagonal gradient through `stops` plus soft colour blobs, like a desktop wallpaper."""
-    base = Image.new("RGB", (w, h))
-    px = base.load()
-    for y in range(h):
-        for x in range(w):
-            t = (x / w * 0.6 + y / h * 0.4)
-            seg = min(int(t * (len(stops) - 1)), len(stops) - 2)
-            f = t * (len(stops) - 1) - seg
-            a, b = stops[seg], stops[seg + 1]
-            px[x, y] = tuple(int(a[i] + (b[i] - a[i]) * f) for i in range(3))
-    for (cx, cy, r, color, alpha) in blobs:
-        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        ImageDraw.Draw(layer).ellipse((cx - r, cy - r, cx + r, cy + r), fill=color + (alpha,))
-        base.paste(layer.filter(ImageFilter.GaussianBlur(r * 0.6)), (0, 0), layer.filter(ImageFilter.GaussianBlur(r * 0.6)))
-    return base
+def backdrop(width, height, palette="night"):
+    """Build the same flowing bands for the header, gallery and social card."""
+    palettes = {
+        "night": ["101631", "22255c", "46349d", "8751dd", "e893fb", "ffb58d", "653fe9", "2536af", "121e59"],
+        "day": ["cdedff", "aedbff", "99b5ff", "b3afff", "ffd6ed", "ffe3ca", "ecafed", "999afa", "7699f9"],
+        "dusk": ["0d1832", "141f46", "232577", "354dd6", "5fbcff", "8febfa", "564ee2", "3e2e8c", "191b49"],
+    }
+    colors = [tuple(bytes.fromhex(c)) for c in palettes[palette]]
+    stops = [0, .24, .45, .57, .645, .68, .74, .82, 1]
+    # The field is continuous. Typography and the app renders use the original resolution.
+    w, h = 620, 340
+    canvas = Image.new("RGB", (w, h))
+    pixels = canvas.load()
+    for x in range(w):
+        u = x / (w - 1)
+        bend = math.cos(5.5 * (u - .17)) * .088 + .07 * math.sin(9 * u)
+        for y in range(h):
+            v = y / (h - 1)
+            t = max(0, min(1, .34*u + .61*v + .06 - bend + .048*math.sin(5.2*u - 4.1*v)))
+            k = next(i for i in range(8) if t <= stops[i+1])
+            f = (t-stops[k]) / (stops[k+1]-stops[k])
+            f = f*f*(3-2*f)
+            rgb = [a*(1-f) + b*f for a, b in zip(colors[k], colors[k+1])]
+            for band, curve in enumerate([.70, .83, 1.03]):
+                d = v - (curve + .14*math.cos(5*u + .56*band) - .55*u + .05*math.sin(10*u))
+                if d > 0:
+                    tint = colors[(6, 7, 8)[band]]
+                    alpha = .77 - .35 * math.exp(-7*d)
+                    rgb = [a*(1-alpha)+b*alpha for a, b in zip(rgb, tint)]
+                shine = math.exp(-abs(d)*95) * (8 if palette == "day" else 22)
+                rgb = [v + shine for v in rgb]
+            pixels[x,y] = tuple(min(255, round(v)) for v in rgb)
+    return canvas.resize((width, height), LANCZOS).convert("RGBA")
 
 
-def with_shadow(canvas, window, x, y, blur=34, offset=22, opacity=110):
-    alpha = window.split()[3]
-    shadow = Image.new("RGBA", window.size, (0, 0, 0, 0))
-    shadow.putalpha(alpha.point(lambda a: a * opacity // 255))
-    pad = blur * 3
-    big = Image.new("RGBA", (window.width + 2 * pad, window.height + 2 * pad), (0, 0, 0, 0))
-    big.paste(shadow, (pad, pad))
-    big = big.filter(ImageFilter.GaussianBlur(blur))
-    canvas.alpha_composite(big, (x - pad, y - pad + offset))
+def place(canvas, image, x, y, width, radius=18):
+    window = image.convert("RGBA")
+    if window.width != width:
+        window = window.resize((width, round(window.height * width / window.width)), LANCZOS)
+    shade = Image.new("L", canvas.size)
+    shade.paste(window.getchannel("A"), (x, y + radius // 2))
+    shade = shade.filter(ImageFilter.GaussianBlur(radius)).point(lambda a: round(a * .38))
+    canvas.paste((8, 8, 32, 255), mask=shade)
     canvas.alpha_composite(window, (x, y))
 
 
-def shot(name, page):
-    return Image.open(os.path.join(SHOTS, name, f"page{page}.png")).convert("RGBA")
+def cover(icon, front, back, width, height):
+    canvas = backdrop(width, height)
+    unit = width / 1600
+    pos = lambda p: round(p * unit)
+    middle = height // 2
+    # Leave space around the title even at the narrower link-preview aspect ratio.
+    place(canvas, back, pos(818), middle-pos(281), pos(715), pos(28))
+    place(canvas, front, pos(665), middle-pos(216), pos(712), pos(32))
+    place(canvas, icon, pos(103), middle-pos(184), pos(148), pos(12))
+    draw = ImageDraw.Draw(canvas)
+    title = ImageFont.truetype(str(FONTS / "segoeuib.ttf"), pos(114))
+    small = ImageFont.truetype(str(FONTS / "seguisb.ttf"), pos(34))
+    draw.text((pos(98), middle-pos(13)), "Lampwin", font=title, fill="white", anchor="lt")
+    draw.text((pos(108), middle+pos(146)), "Windows 11   ·   x64", font=small, fill="#ecf1ff", anchor="lt")
+    return canvas
 
 
-def save(img, name):
-    path = os.path.join(OUT, name)
-    img.convert("RGB").save(path, optimize=True)
-    print(name, img.size, os.path.getsize(path) // 1024, "KB")
+def render(folder, out):
+    out.mkdir(parents=True, exist_ok=True)
+    inputs, outputs = {}, {}
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8-sig"))
+    hashes = {e["path"].replace("\\", "/"): e["sha256"].lower() for e in manifest}
+    if len(hashes) != len(manifest):
+        raise ValueError("Duplicate snapshot paths")
+
+    def get_path(path):
+        source = folder / path
+        if not source.resolve().is_relative_to(folder.resolve()) or digest(source) != hashes[path]:
+            raise ValueError(f"Unverified snapshot {path}")
+        inputs[path] = hashes[path]
+        return source
+
+    def page(name, section, bottom=False):
+        index = json.loads((folder / name / "pages.json").read_text(encoding="utf-8-sig"))
+        fn = index[section]
+        if bottom:
+            fn = fn.removesuffix(".png") + "-end.png"
+        # The WPF render target includes opaque desktop pixels outside the window.
+        image = Image.open(get_path(f"{name}/{fn}")).convert("RGBA")
+        mask = Image.new("L", (image.width*2, image.height*2))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width-1, mask.height-1), radius=30, fill=255)
+        image.putalpha(mask.resize(image.size, LANCZOS))
+        return image
+
+    def save(name, image, rounded=True):
+        if rounded:
+            mask = Image.new("L", (image.width*2, image.height*2))
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width-1, mask.height-1), radius=48, fill=255)
+            image.putalpha(mask.resize(image.size, LANCZOS))
+        image.save(out / name, optimize=True)
+        outputs[name] = digest(out / name)
+
+    icon = Image.open(ROOT / "assets/MacWin.ico").convert("RGBA")
+    save("icon.png", icon, False)
+    light = page("settings-en", "animations")
+    dark = page("en-dark", "corners")
+    save("lampwin.png", cover(icon, light, dark, 1600, 678))
+    save("social-preview.png", cover(icon, light, dark, 1280, 640).convert("RGB"), False)
+    for name, window, palette in (
+        ("settings-light.png", light, "day"),
+        ("settings-dark.png", dark, "dusk"),
+        ("app-icons.png", page("en-dark", "icons", True), "night"),
+        ("privacy.png", page("settings-en", "privacy"), "day"),
+        ("desktop.png", page("en-dark", "desktop"), "dusk"),
+        ("island-settings.png", page("settings-en", "island"), "day"),
+    ):
+        canvas = backdrop(1016, 772, palette)
+        place(canvas, window, 68, 61, 880)
+        save(name, canvas)
+
+    # Keep whole rows of the sample sheets. Abort on a layout change instead of
+    # silently publishing an image cut through the middle of a control.
+    widgets = Image.open(get_path("widgets-light/widgets.png")).convert("RGBA")
+    island = Image.open(get_path("island/island.png")).convert("RGBA")
+    if widgets.size != (1740, 2820) or island.size != (1230, 1311):
+        raise ValueError("Review the widget and island gallery layout")
+    save("widgets.png", widgets.crop((0, 0, 1740, 1140)))
+    save("island.png", island.crop((0, 0, 1230, 814)))
+    canvas = backdrop(1536, 1092, "dusk")
+    for n, lang in enumerate(("ja", "ar", "hi", "pl")):
+        place(canvas, page(lang, "animations"), 52 + n % 2 * 732, 32 + n // 2 * 528, 700)
+    save("languages.png", canvas)
+
+    for i in range(207):
+        get_path(f"modern/frame{i:04d}.png")
+    if len(list((folder / "modern").glob("frame*.png"))) != 207:
+        raise ValueError("Unexpected genie frame count")
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", "30",
+                    "-i", str(folder / "modern/frame%04d.png"), "-vf",
+                    "scale=960:420:flags=lanczos,split[a][b];[a]palettegen=max_colors=224[p];"
+                    "[b][p]paletteuse=dither=sierra2_4a:diff_mode=rectangle", "-loop", "0", str(out / "demo.gif")],
+                   check=True)
+    outputs["demo.gif"] = digest(out / "demo.gif")
+    record = {"version": (ROOT / "VERSION").read_text().strip(),
+              "icon": digest(ROOT / "assets/MacWin.ico"), "inputs": inputs, "outputs": outputs}
+    (out / "gallery.json").write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8",
+                                      newline="\n")
+    print(f"Generated {len(outputs)} assets from {len(inputs)} verified snapshots.")
 
 
-LIGHT = [(122, 140, 255), (190, 140, 230), (255, 182, 200)]
-LIGHT_BLOBS = [(200, 150, 420, (255, 255, 255), 70), (1150, 900, 380, (255, 214, 170), 90)]
-DARK = [(22, 28, 64), (58, 40, 96), (110, 46, 96)]
-DARK_BLOBS = [(1100, 120, 380, (80, 120, 255), 70), (150, 900, 360, (255, 90, 150), 60)]
-
-os.makedirs(OUT, exist_ok=True)
-
-# Settings window, light (the Animations page with its live genie) and dark (Corners).
-for theme, stops, blobs, page, name in (("en-light", LIGHT, LIGHT_BLOBS, 0, "settings-light.png"),
-                                        ("en-dark", DARK, DARK_BLOBS, 1, "settings-dark.png")):
-    win = shot(theme, page)
-    canvas = gradient(1300, 980, stops, blobs).convert("RGBA")
-    with_shadow(canvas, win, (1300 - win.width) // 2, (980 - win.height) // 2 - 14)
-    save(canvas, name)
-
-# Pages of their own: App Icons (dark, its list of icons) and Privacy (light).
-for theme, stops, blobs, file, name in (("en-dark", DARK, DARK_BLOBS, "page3-end.png", "app-icons.png"),
-                                        ("en-light", LIGHT, LIGHT_BLOBS, "page6.png", "privacy.png")):
-    win = Image.open(os.path.join(SHOTS, theme, file)).convert("RGBA")
-    canvas = gradient(1300, 980, stops, blobs).convert("RGBA")
-    with_shadow(canvas, win, (1300 - win.width) // 2, (980 - win.height) // 2 - 14)
-    save(canvas, name)
-
-# Desktop widgets: the first rows of the widget sheet (clock, calendar, weather, gauges, note).
-sheet = Image.open(os.path.join(SHOTS, "widgets-dark", "widgets.png")).convert("RGBA")
-k = sheet.width / 1526   # the sheet's rows, measured at 1526 px wide
-save(sheet.crop((0, 0, sheet.width, int(1010 * k))), "widgets.png")
-
-# Four languages at once (Japanese, Arabic, Hindi, Polish).
-# English labels: Pillow without libraqm cannot shape Arabic or Devanagari.
-langs = [("ja", "Japanese"), ("ar", "Arabic (right-to-left)"), ("hi", "Hindi"), ("pl", "Polish")]
-cell_w, cell_h = 660, 520
-canvas = gradient(cell_w * 2 + 60, cell_h * 2 + 40, LIGHT, LIGHT_BLOBS).convert("RGBA")
-for i, (code, label) in enumerate(langs):
-    win = shot(code, 0)
-    win = win.resize((550, 400), Image.LANCZOS)
-    x = 30 + (i % 2) * (cell_w) + (cell_w - win.width) // 2
-    y = 24 + (i // 2) * cell_h
-    with_shadow(canvas, win, x, y, blur=22, offset=14, opacity=100)
-    d = ImageDraw.Draw(canvas)
-    f = font("segoeuib.ttf", 30)
-    tw = d.textlength(label, font=f)
-    d.text((x + (win.width - tw) / 2, y + win.height + 30), label, font=f, fill=(255, 255, 255, 255))
-save(canvas, "languages.png")
-
-# App icon for the README header.
-icon = Image.open(os.path.join(SHOTS, "icon.png")).convert("RGBA")
-icon.save(os.path.join(OUT, "icon.png"), optimize=True)
-print("icon.png", icon.size)
-
-# Social preview (GitHub: Settings -> General -> Social preview), 1280 x 640.
-canvas = gradient(1280, 640, DARK, [(1050, 80, 330, (80, 120, 255), 80), (120, 620, 300, (255, 90, 150), 70)]).convert("RGBA")
-win = shot("en-light", 0).resize((660, 480), Image.LANCZOS)
-with_shadow(canvas, win, 640, 120, blur=26, offset=16, opacity=120)
-big_icon = icon.resize((150, 150), Image.LANCZOS)
-canvas.alpha_composite(big_icon, (70, 120))
-d = ImageDraw.Draw(canvas)
-d.text((66, 290), "Lampwin", font=font("segoeuib.ttf", 92), fill=(255, 255, 255, 255))
-d.text((72, 410), "The macOS look for Windows 11:", font=font("segoeui.ttf", 32), fill=(230, 230, 245, 255))
-d.text((72, 452), "genie, corners, widgets, app icons", font=font("segoeui.ttf", 32), fill=(230, 230, 245, 255))
-d.text((72, 530), "Free & open source  ·  11 languages", font=font("segoeuib.ttf", 26), fill=(170, 190, 255, 255))
-save(canvas, "social-preview.png")
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("snapshots", type=Path)
+    cli.add_argument("--out", type=Path, default=ROOT / "docs/media")
+    args = cli.parse_args()
+    render(args.snapshots, args.out)

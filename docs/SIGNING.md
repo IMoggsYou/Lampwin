@@ -1,12 +1,20 @@
 # Code signing (SignPath)
 
-An unsigned installer makes Windows SmartScreen say "Windows protected your PC" and makes
-some antivirus programs suspicious of the hook DLL. Open-source projects can get a free
-certificate through the [SignPath Foundation](https://signpath.org). The release workflow
-is ready for it: once the steps below are done, every `v*` tag publishes a signed
-`MacWinSetup-X.Y.Z.exe`. Until then releases are published unsigned, exactly as before.
+Windows may warn when an installer has no recognized publisher. The release
+workflow publishes an unsigned installer until the owner configures SignPath.
+Once enabled, a failed signing job blocks publication. GitHub build attestations
+and `SHA256SUMS.txt` are independent of Windows Authenticode.
 
-Only the owner (IMoggsYou) can do these steps: they need the owner's accounts.
+Check a downloaded release with the actual installer filename.
+
+```powershell
+Get-FileHash .\MacWinSetup-x.y.z.exe -Algorithm SHA256
+Get-AuthenticodeSignature .\MacWinSetup-x.y.z.exe
+gh attestation verify .\MacWinSetup-x.y.z.exe --repo IMoggsYou/Lampwin
+```
+
+Compare the digest with the file from the same GitHub release. Stop if the
+values differ. SignPath enrollment requires the project owner's accounts.
 
 ## 1. Apply
 

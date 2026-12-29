@@ -56,7 +56,6 @@ private:
     int columns_ = 1;
     int hover_ = -1;          // under the pointer
     int selected_ = -1;       // chosen with the keyboard
-    int chosen_ = -1;         // clicked: comes to the front when the overview closes
     Phase phase_ = Phase::Opening;
     LARGE_INTEGER start_ = {}, frequency_ = {};
     double durationMs_ = 0;

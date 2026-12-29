@@ -6,6 +6,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:MacWin.Settings.Controls"
              xmlns:l="clr-namespace:MacWin.Settings">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+    </UserControl.Resources>
     <StackPanel>
         <!-- Live preview (a picture of a desktop: never mirrored for right-to-left languages) -->
         <Border Style="{StaticResource Group}" Padding="0" ClipToBounds="True" FlowDirection="LeftToRight">
@@ -16,7 +19,12 @@
                                     CornerSmoothing="{Binding CornerSmoothing}" CloseDurationMs="{Binding CloseDurationMs}"
                                     OpenDurationMs="{Binding OpenDurationMs}"/>
                 </Border>
+                <Button x:Name="PreviewAction" Style="{StaticResource InlineAction}" Margin="3"
+                        AutomationProperties.Name="{l:Tr settings.animations.preview.hint}"
+                        ToolTip="{l:Tr settings.animations.preview.tooltip}" Click="Preview_Click"
+                        IsEnabled="{Binding IsEnabled, ElementName=Preview}"/>
                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" CornerRadius="6" Padding="8,3"
+                        Visibility="{Binding IsEnabled, ElementName=Preview, Converter={StaticResource BoolToVisibility}}"
                         Background="#59000000" IsHitTestVisible="False">
                     <TextBlock Text="{l:Tr settings.animations.preview.hint}" FontSize="11" Foreground="White"
                                FlowDirection="{x:Static l:Loc.FlowDirection}"/>
@@ -36,7 +44,7 @@
                 <c:SettingRow Title="{l:Tr settings.animations.duration.title}"
                               Description="{l:Tr settings.animations.duration.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="1500"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="50" Maximum="2000"
                                 TickFrequency="10" SmallChange="10" LargeChange="100" Value="{Binding DurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -75,7 +83,7 @@
                 <c:SettingRow Title="{l:Tr settings.animations.openDuration.title}" IsEnabled="{Binding HasOpenEffect}"
                               Description="{l:Tr settings.animations.openDuration.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="150" Maximum="1000"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="1500"
                                 TickFrequency="10" SmallChange="10" LargeChange="50" Value="{Binding OpenDurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -98,7 +106,7 @@
                 <c:SettingRow Title="{l:Tr settings.animations.closeDuration.title}" IsEnabled="{Binding HasCloseEffect}"
                               Description="{l:Tr settings.animations.closeDuration.description}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="800"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="100" Maximum="1500"
                                 TickFrequency="10" SmallChange="10" LargeChange="50" Value="{Binding CloseDurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -153,7 +161,7 @@
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.animations.unhideDuration.title}" IsEnabled="{Binding UnhideTaskbar}">
                     <StackPanel Orientation="Horizontal">
-                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="0" Maximum="3000"
+                        <Slider Style="{StaticResource MacSlider}" Width="190" Minimum="0" Maximum="5000"
                                 TickFrequency="50" SmallChange="50" LargeChange="250" Value="{Binding UnhideDurationMs}"/>
                         <TextBlock MinWidth="{l:UnitWidth settings.unit.ms}" TextAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Brush.TextSecondary}"

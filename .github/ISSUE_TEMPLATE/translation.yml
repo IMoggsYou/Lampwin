@@ -52,6 +52,6 @@ body:
     id: notes
     attributes:
       label: Notes
-      description: Why the change is better, the context, or a screenshot. If you know the key in the `i18n` file, add it here.
+      description: Include your version, the translation key if known, and display scale if text was cut off. Remove personal data from screenshots.
     validations:
       required: false

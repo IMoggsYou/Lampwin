@@ -22,7 +22,7 @@ enum GenieStyle : int {
 
 inline bool IsShatterStyle(int style) { return style == kGenieShatter || style == kGenieFragments; }
 // Effects about a point of the window's own (impactU/V) rather than its taskbar button:
-// no button lookup, and never turned around.
+// no button lookup. Reversals keep the original impact and seed.
 inline bool IsPointStyle(int style) { return IsShatterStyle(style) || style == kGenieZoom; }
 
 // The crack grid for a w x h window: `cells` cells along its longer side, never fewer
@@ -83,9 +83,14 @@ bool ComputeGenieParams(const RECT& winRect, HMONITOR hDockMon, const DockTarget
 // Time -> progress. Modern and scale ease in and out (smootherstep: no jolt where the
 // motion starts or stops), classic is linear (its funnel eases per row). These three are
 // symmetric, f(1 - x) = 1 - f(x), which is what lets a running genie be turned around at
-// any point without a jump: see Renderer::Retarget. Shatter and fragments are never
-// turned around.
+// any point without a jump. Point effects instead replay the same opening curve.
 float GenieEase(const GenieParams& g, float raw);
+
+inline float GenieProgress(const GenieParams& g, bool rising, float raw) {
+    if (rising) return 1.0f - GenieEase(g, raw);
+    if (IsPointStyle(g.style) && !g.closing) return 1.0f - GenieEase(g, 1.0f - raw);
+    return GenieEase(g, raw);
+}
 
 // Global opacity at progress t: every style melts into the icon instead of vanishing
 // at once - modern over its last 8 %, classic over its last 20 %, scale over its last

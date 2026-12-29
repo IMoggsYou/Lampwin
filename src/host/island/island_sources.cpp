@@ -368,28 +368,27 @@ MirrorInfo ReadMirroring() {
     for (size_t i = 0; i < paths.size(); ++i) {
         const DISPLAYCONFIG_PATH_INFO& p = paths[i];
         if (p.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_MIRACAST) {
-            return {true, true, nameOf(p)};
+            return {true, true, nameOf(p), Duplicated(paths, i), paths.size() > 2};
         }
         // Two displays showing the same picture: the same source.
         for (size_t j = i + 1; j < paths.size(); ++j) {
             const DISPLAYCONFIG_PATH_INFO& q = paths[j];
-            const bool sameAdapter = p.sourceInfo.adapterId.LowPart == q.sourceInfo.adapterId.LowPart &&
-                                     p.sourceInfo.adapterId.HighPart == q.sourceInfo.adapterId.HighPart;
-            if (sameAdapter && p.sourceInfo.id == q.sourceInfo.id) {
+            if (SameSource(p, q)) {
                 // The other screen is the one it is mirrored to, not the laptop's own.
                 const bool pInternal = p.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL;
-                m = {true, false, nameOf(pInternal ? q : p)};
+                m = {true, false, nameOf(pInternal ? q : p), true, paths.size() > 2};
             }
         }
     }
     return m;
 }
 
-void StopMirroring(const MirrorInfo& m) {
-    if (!m.active) return;
+bool StopMirroring(const MirrorInfo& m) {
+    if (!m.active || ReadMirroring() != m) return false;
     if (!m.wireless) {
-        SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
-        return;
+        // Extending globally would change unrelated monitors in a mixed topology.
+        if (m.complex || !m.duplicate) return false;
+        return SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND) == ERROR_SUCCESS;
     }
     // Win + K: Windows' Cast panel, which has the Disconnect button.
     INPUT in[4] = {};
@@ -400,7 +399,7 @@ void StopMirroring(const MirrorInfo& m) {
     in[2].ki.dwFlags = KEYEVENTF_KEYUP;
     in[3].ki.wVk = VK_LWIN;
     in[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(4, in, sizeof(INPUT));
+    return SendInput(4, in, sizeof(INPUT)) == 4;
 }
 
 int AirplaneMode() {
@@ -435,14 +434,6 @@ bool FullScreenBusy() {
     QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
     if (FAILED(SHQueryUserNotificationState(&state))) return false;
     return state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE;
-}
-
-void PressMediaKey(WORD vk) {
-    INPUT in[2] = {};
-    in[0].type = in[1].type = INPUT_KEYBOARD;
-    in[0].ki.wVk = in[1].ki.wVk = vk;
-    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, in, sizeof(INPUT));
 }
 
 // ---------------------------------------------------------------------------

@@ -183,9 +183,6 @@ internal sealed class WindowsPrivacySystem : IPrivacySystem, IDisposable
         }
     }
 
-    /// <summary>Restarts File Explorer (the taskbar and Start too) so it shows what changed:
-    /// Windows starts it again by itself, as the signed-in user.</summary>
-    public static void RestartExplorer() => Tools.Run("taskkill.exe", "/f /im explorer.exe", TimeSpan.FromSeconds(20));
 }
 
 internal static class Tools

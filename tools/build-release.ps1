@@ -18,6 +18,7 @@ Step 'Configure (x64)' { cmake --preset x64 }
 Step 'Build (x64)' { cmake --build --preset x64 }
 Step 'Tests' { ctest --test-dir build/x64 --output-on-failure }
 Step 'Installer (x86 + Inno Setup)' { cmake --build --preset x64 --target MacWinSetup }
+Step 'Verify package metadata' { & "$PSScriptRoot\ci\check-package.ps1" }
 
 $version = (Get-Content VERSION -Raw).Trim()
 $setup = "build\installer\MacWinSetup-$version.exe"

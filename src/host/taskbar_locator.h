@@ -9,6 +9,7 @@
 #include <functional>
 #include <string>
 #include <thread>
+#include <atomic>
 #include <unordered_map>
 #include <vector>
 #include "host/render/genie_effect.h"
@@ -70,12 +71,12 @@ private:
 
     std::thread thread_;
     HANDLE wake_ = nullptr;
-    volatile bool stop_ = false;
+    std::atomic<bool> stop_{false};
 
     mutable SRWLOCK lock_ = SRWLOCK_INIT;
     std::vector<Button> buttons_;
     bool valid_ = false;
-    volatile bool dirty_ = true;
+    std::atomic<bool> dirty_{true};
     ULONGLONG refreshDue_ = 0;   // GetTickCount64 of the debounced refresh, 0 = none
     std::unordered_map<HWND, DockTarget> perWindow_;
     std::unordered_map<std::wstring, DockTarget> perProcess_;

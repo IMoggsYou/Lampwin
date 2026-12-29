@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "common/names.h"
+#include "common/ipc.h"
 #include "common/strutil.h"
 #include "host/app_icon.h"
 #include "host/crash.h"
@@ -23,6 +24,7 @@
 #include "host/ipc_server.h"
 #include "host/island/island_host.h"
 #include "host/log.h"
+#include "host/maintenance.h"
 #include "host/render/device.h"
 #include "host/settings_store.h"
 #include "host/taskbar_locator.h"
@@ -41,6 +43,7 @@ const UINT WM_APP_WIDGETS = WM_APP + 5;
 const UINT WM_APP_HOT_CORNER = WM_APP + 6;
 const UINT WM_APP_LOCATED = WM_APP + 7;
 const UINT WM_APP_ISLAND = WM_APP + 8;
+const UINT WM_APP_FOREGROUND = WM_APP + 9;
 const UINT_PTR kPreloadTimer = 1;
 const UINT_PTR kUpdateTimer = 2;
 const UINT_PTR kAppearanceTimer = 3;
@@ -94,6 +97,8 @@ public:
 
 private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+    void BeginShutdown();
+    bool closing_ = false;
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void AddTrayIcon();
     void UpdateTrayIcon();
@@ -103,7 +108,9 @@ private:
     void ShowUpdateDialog();
     void StartUpdate();
     void RunInstaller();
-    void ApplySettings(bool save);
+    bool SaveSettings(bool fromWidget = false);
+    void ApplyChanges(const HostSettings& before, bool fromWidget = false);
+    void OnForeground();
     void ApplyWidgets();
     void ApplyIsland();
     void OnIslandRequest(WPARAM request, LPARAM lp);
@@ -127,11 +134,12 @@ private:
     UINT cornersMsg_ = 0;
     UINT updateMsg_ = 0;
     UINT overviewMsg_ = 0;
+    bool overviewRegistered_ = false;
     HPOWERNOTIFY powerNotify_[2] = {};
     bool energySaver_ = false, batterySaver_ = false;
     bool elevated_ = false;
     BalloonAction balloon_ = BalloonAction::None;
-    bool installAfterDownload_ = false;
+    std::wstring manualInstall_;
     HICON iconOn_ = nullptr, iconOff_ = nullptr;
     bool trayAdded_ = false;
     HANDLE game_ = nullptr;   // the running game WH_CBT is off for
@@ -195,8 +203,12 @@ bool App::Init(HINSTANCE hInst) {
         i18n::Message(nullptr, i18n::T(L"host.error.sharedSettings"), MB_ICONERROR);
         return false;
     }
-    settings_.Load();
+    bool loaded = settings_.Load();
     i18n::Init(settings_.Get().language);
+    if (!loaded) {
+        i18n::Message(nullptr, i18n::T(L"host.error.settingsFile"), MB_ICONERROR);
+        return false;
+    }
 
     WNDCLASSEXW wc = {sizeof(wc)};
     wc.lpfnWndProc = WndProc;
@@ -234,12 +246,16 @@ bool App::Init(HINSTANCE hInst) {
         i18n::Message(nullptr, i18n::T(L"host.error.renderer"), MB_ICONERROR);
         return false;
     }
-    locator_.Start();
-    winEvents_.Start({[this](HWND h) {
+    if (!locator_.Start()) Log(L"locator: worker unavailable, using fallback dock positions");
+    if (!winEvents_.Start({[this](HWND h) {
+                          ipc_.Forget(h);
                           renderer_.Evict(h);
                           locator_.Forget(h);
                       },
-                      [this] { locator_.Invalidate(); }});
+                      [this] { locator_.Invalidate(); },
+                      [this] {
+                          if (!PostMessageW(hwnd_, WM_APP_FOREGROUND, 0, 0)) winEvents_.Consume();
+                      }})) Log(L"windows: some event notifications are unavailable");
 
     if (!injector_.Start(ExeDir() + L"\\MacWinHook64.dll")) {
         i18n::Message(nullptr, i18n::T(L"host.error.hookDll"), MB_ICONERROR);
@@ -267,6 +283,7 @@ bool App::Init(HINSTANCE hInst) {
     hotCorners_.Init(hwnd_, WM_APP_HOT_CORNER);
     appearance_.Init(hwnd_, kAppearanceTimer, WM_APP_LOCATED);
     ApplyDesktop();
+    appearance_.Apply(settings_.Get().appearance, settings_.Get().widgets.place);
 
     updater_.Start(hwnd_, WM_APP_UPDATE);
     SetTimer(hwnd_, kUpdateTimer, kFirstUpdateCheckMs, nullptr);
@@ -280,7 +297,19 @@ bool App::Init(HINSTANCE hInst) {
     return true;
 }
 
+void App::BeginShutdown() {
+    if (!closing_) {
+        closing_ = true;
+        settings_.PublishDisabled();
+        appearance_.CancelChanges();
+        widgets_.Stop();
+        island_.Stop();
+    }
+    if (!widgets_.Busy() && !island_.Busy() && !appearance_.Busy()) DestroyWindow(hwnd_);
+}
+
 void App::Shutdown() {
+    settings_.PublishDisabled();
     overview_.Close();
     hotCorners_.Stop();
     appearance_.Stop();
@@ -292,8 +321,7 @@ void App::Shutdown() {
     island_.Stop();
     updater_.Stop();
     Log(L"shutting down");
-    // 1. No new animations from here on.
-    settings_.PublishDisabled();
+    // No new animations from here on.
     winEvents_.Stop();
     // 2. Finish in-flight work: pending UIA lookups still dispatch, then every running
     //    genie tells its DLL to reveal / finish.
@@ -364,12 +392,18 @@ void App::ShowBalloon(const std::wstring& title, const std::wstring& text, Ballo
 
 void App::OnUpdateEvent(WPARAM event) {
     if (event == Updater::kInstallerReady) {
-        if (installAfterDownload_ || settings_.Get().updateAutoInstall) RunInstaller();
+        if (updater_.Status() != L"downloading" || updater_.InstallerPath().empty()) return;
+        const auto& s = settings_.Get();
+        const bool install = MayInstallUpdate(updater_.Available().version, manualInstall_, s.updateCheck,
+                                              s.updateAutoInstall);
+        manualInstall_.clear();
+        if (install) RunInstaller();
+        updater_.ReleaseInstaller(!install);
         return;
     }
+    if (updater_.Status() == L"failedInstall") manualInstall_.clear();
     if (updater_.Status() != L"available") return;
-    if (settings_.Get().updateAutoInstall) {
-        installAfterDownload_ = true;
+    if (settings_.Get().updateCheck && settings_.Get().updateAutoInstall) {
         updater_.Download();
     } else if (updater_.ShouldNotify()) {
         Release r = updater_.Available();
@@ -413,14 +447,14 @@ void App::ShowUpdateDialog() {
 void App::StartUpdate() {
     std::wstring status = updater_.Status();
     if (status != L"available" && status != L"failedInstall") return;
-    installAfterDownload_ = true;
+    manualInstall_ = updater_.Available().version;
+    if (manualInstall_.empty()) return;
     updater_.Download();
 }
 
 // Runs the verified installer. It stops this MacWin, replaces the files and starts the
 // new version itself (silent: a progress window only; fully automatic: nothing at all).
 void App::RunInstaller() {
-    installAfterDownload_ = false;
     std::wstring path = updater_.InstallerPath();
     if (path.empty()) {
         Log(L"update: no verified installer to run");
@@ -432,14 +466,18 @@ void App::RunInstaller() {
                                                           : L"/SILENT /SUPPRESSMSGBOXES /NORESTART";
     args += L" /LOG=\"" + LocalDataDir() + L"\\updates\\install.log\"";
     SHELLEXECUTEINFOW sei = {sizeof(sei)};
-    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = elevated_ ? L"open" : L"runas";   // the installer needs administrator rights
     sei.lpFile = path.c_str();
     sei.lpParameters = args.c_str();
     sei.nShow = SW_SHOWNORMAL;
-    updater_.SetInstalling();
+    if (!updater_.SetInstalling()) {
+        Log(L"update: cannot record installation state, launch cancelled");
+        return;
+    }
     if (ShellExecuteExW(&sei)) {
         Log(L"update: installer started");
+        updater_.ObserveInstaller(sei.hProcess);
         return;
     }
     DWORD err = GetLastError();
@@ -448,11 +486,16 @@ void App::RunInstaller() {
     if (err != ERROR_CANCELLED) i18n::Message(nullptr, i18n::T(L"host.update.failed"), MB_ICONWARNING);
 }
 
-void App::ApplySettings(bool save) {
-    if (save) settings_.Save();
-    settings_.Publish();
-    UpdateTrayIcon();
-    RefreshWindowCorners();
+bool App::SaveSettings(bool fromWidget) {
+    HostSettings before = settings_.Baseline();
+    const auto submitted = settings_.Get().widgets;
+    if (settings_.Save()) {
+        // A concurrent settings editor may have merged another change into this gesture.
+        ApplyChanges(before, fromWidget && settings_.Get().widgets == submitted);
+        return true;
+    }
+    ShowBalloon(MACWIN_DISPLAY_NAME, i18n::T(L"host.error.settingsWrite"), BalloonAction::None);
+    return false;
 }
 
 // The widgets get their settings and texts as a copy: their thread never reads ours.
@@ -479,11 +522,12 @@ void App::ApplyDesktop() {
     const HostSettings& s = settings_.Get();
     hotCorners_.Apply(s.desktop);
     UnregisterHotKey(hwnd_, kHotkeyOverview);
-    if (s.desktop.overviewHotkey &&
-        !RegisterHotKey(hwnd_, kHotkeyOverview, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_UP)) {
+    overviewRegistered_ = s.desktop.overviewHotkey &&
+        RegisterHotKey(hwnd_, kHotkeyOverview, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_UP);
+    if (s.desktop.overviewHotkey && !overviewRegistered_) {
         Log(L"hotkey Ctrl+Alt+Up unavailable: %lu", GetLastError());
+        ShowBalloon(MACWIN_DISPLAY_NAME, i18n::T(L"host.error.overviewHotkey"), BalloonAction::None);
     }
-    appearance_.Apply(s.appearance, s.widgets.place);
 }
 
 void App::ToggleOverview() {
@@ -520,7 +564,7 @@ void App::OnWidgetRequest(WPARAM request, LPARAM lp) {
             // are already like that).
             std::unique_ptr<std::vector<widgets::Item>> items((std::vector<widgets::Item>*)lp);
             settings_.Get().widgets.items = *items;
-            settings_.Save();
+            if (!SaveSettings(true)) ApplyWidgets();
             break;
         }
         case widgets::kOpen: {
@@ -533,8 +577,7 @@ void App::OnWidgetRequest(WPARAM request, LPARAM lp) {
             break;
         case widgets::kHideAll:
             settings_.Get().widgets.show = false;
-            settings_.Save();
-            ApplyWidgets();
+            SaveSettings();
             break;
     }
 }
@@ -588,22 +631,35 @@ void App::OpenSettingsApp(const wchar_t* page) {
 // re-runs the preload, so programs that are already running get it right away.
 void App::ReloadSettings() {
     HostSettings before = settings_.Get();
-    settings_.Load();
+    if (settings_.Load()) ApplyChanges(before);
+}
+
+void App::ApplyChanges(const HostSettings& before, bool fromWidget) {
     const HostSettings& after = settings_.Get();
-    if (after.language != before.language) i18n::Init(after.language);
-    ApplySettings(false);
-    ApplyWidgets();
-    ApplyIsland();
-    ApplyDesktop();
+    SettingsChanges change(before, after);
+    if (change.language) i18n::Init(after.language);
+    if (change.publish) settings_.Publish();
+    if (change.tray) UpdateTrayIcon();
+    if (change.frames) RefreshWindowCorners();
+    if (change.widgets && (!fromWidget || change.language || before.island.youtube != after.island.youtube))
+        ApplyWidgets();
+    if (change.island) ApplyIsland();
+    if (change.desktop) ApplyDesktop();
+    if (change.appearance) appearance_.Apply(after.appearance, after.widgets.place);
     if (after.updateCheck && !before.updateCheck) updater_.Check(false);
     // Switched to automatic installs while a found version waits: get it now.
     if (after.updateAutoInstall && !before.updateAutoInstall) OnUpdateEvent(Updater::kStateChanged);
-    if (before.devMode != after.devMode || before.devAllowlist != after.devAllowlist ||
-        before.noInject != after.noInject) {
+    if (change.policy) {
         injector_.BeginPreload();
         SetTimer(hwnd_, kPreloadTimer, 2000, nullptr);
         helper32_.Rescan();
     }
+}
+
+void App::OnForeground() {
+    // Focus alone never starts a window animation. The island still follows its monitor.
+    if (!winEvents_.Consume().sequence) return;
+    if (settings_.Get().island.followActive) island_.ForegroundChanged();
 }
 
 void App::CheckGame() {
@@ -621,7 +677,9 @@ void App::CheckGame() {
     mw::ImageNames names;
     if (!mw::ProcessImageNames(pid, &names) || !IsLauncherGame(names)) return;
     game_ = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    if (game_) injector_.SetPaused(true);
+    if (game_) {
+        injector_.SetPaused(true);
+    }
 }
 
 void App::ShowMenu() {
@@ -643,7 +701,7 @@ void App::ShowMenu() {
                     i18n::T(L"host.menu.widgets").c_str());
     }
     std::wstring overview = i18n::T(L"host.menu.overview");
-    if (s.desktop.overviewHotkey) overview += L"\tCtrl+Alt+\x2191";
+    if (overviewRegistered_) overview += L"\tCtrl+Alt+\x2191";
     AppendMenuW(menu, MF_STRING | rtl, ID_OVERVIEW, overview.c_str());
     AppendMenuW(menu, MF_STRING | rtl | (s.devMode ? MF_CHECKED : 0), ID_DEVMODE, i18n::T(L"host.menu.testMode").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -667,24 +725,18 @@ void App::ShowMenu() {
             break;
         case ID_ENABLED:
             m.enabled = !m.enabled;
-            ApplySettings(true);
+            SaveSettings();
             break;
         case ID_WIDGETS:
             m.widgets.show = !m.widgets.show;
-            settings_.Save();
-            ApplyWidgets();
+            SaveSettings();
             break;
         case ID_OVERVIEW:
             ToggleOverview();
             break;
         case ID_DEVMODE:
             m.devMode = !m.devMode;
-            ApplySettings(true);
-            // The DLL decides at load time where it may stay; programs that were
-            // already running (and refused it) pick it up once they are restarted.
-            injector_.BeginPreload();
-            SetTimer(hwnd_, kPreloadTimer, 2000, nullptr);
-            helper32_.Rescan();
+            SaveSettings();
             break;
         case ID_OPEN_LOG:
             OpenAsUser(LogPath());
@@ -693,7 +745,7 @@ void App::ShowMenu() {
             ShowUpdateDialog();
             break;
         case ID_QUIT:
-            DestroyWindow(hwnd_);
+            BeginShutdown();
             break;
     }
 }
@@ -709,8 +761,37 @@ LRESULT CALLBACK App::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_APP_LOCATED) {
+        if (wp == 1) appearance_.OnSwitched();
+        else appearance_.OnLocated(lp);
+        if (closing_) BeginShutdown();
+        return 0;
+    }
+    if (msg == WM_APP_FOREGROUND) {
+        if (!closing_) OnForeground();
+        return 0;
+    }
+    // Continue dispatching while the workers release their own windows and COM
+    // resources. A late settings reload must not restart them during shutdown.
+    if ((msg == WM_APP_WIDGETS || msg == WM_APP_ISLAND) && (wp == kWorkerReady || wp == kWorkerDone)) {
+        if (msg == WM_APP_WIDGETS) widgets_.OnMessage(wp, lp);
+        else island_.OnMessage(wp, lp);
+        if (closing_) BeginShutdown();
+        return 0;
+    }
+    if (closing_) {
+        if (msg == WM_COPYDATA) return MW_REPLY_FAIL;
+        if (msg == WM_APP_WIDGETS && wp == widgets::kEdited) delete (std::vector<widgets::Item>*)lp;
+        if ((msg == WM_APP_WIDGETS && wp == widgets::kOpen) || (msg == WM_APP_ISLAND && wp == island::kOpen))
+            delete (std::wstring*)lp;
+        if (msg == WM_APP_WIDGETS || msg == WM_APP_ISLAND || msg == WM_APP_UPDATE || msg == WM_APP_TRAY ||
+            msg == WM_APP_HELPER_EXITED || msg == WM_APP_HOT_CORNER || msg == WM_POWERBROADCAST ||
+            msg == WM_SETTINGCHANGE || msg == WM_TIMER || msg == reloadMsg_ || msg == updateMsg_ ||
+            msg == overviewMsg_ || msg == taskbarCreatedMsg_) return 0;
+    }
     if (msg == taskbarCreatedMsg_ && msg) {
         // Explorer restarted: new tray, new taskbar buttons.
+        winEvents_.Reset();
         AddTrayIcon();
         locator_.Invalidate();
         return 0;
@@ -721,7 +802,7 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == quitMsg_ && msg) {
         Log(L"quit requested");
-        DestroyWindow(hwnd_);
+        BeginShutdown();
         return 0;
     }
     if (msg == overviewMsg_ && msg) {
@@ -750,9 +831,6 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_APP_HOT_CORNER:
             OnHotCorner((CornerAction)wp, POINT{(short)LOWORD(lp), (short)HIWORD(lp)});
-            return 0;
-        case WM_APP_LOCATED:
-            appearance_.OnLocated(lp);
             return 0;
         case WM_POWERBROADCAST:
             if (wp == PBT_POWERSETTINGCHANGE) OnPowerSetting((const POWERBROADCAST_SETTING*)lp);
@@ -798,7 +876,7 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_HOTKEY:
             if (wp == kHotkeyQuit) {
                 Log(L"emergency hotkey: quitting");
-                DestroyWindow(hwnd_);
+                BeginShutdown();
             } else if (wp == kHotkeyOverview) {
                 ToggleOverview();
             }
@@ -819,10 +897,10 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_QUERYENDSESSION:
             return TRUE;
         case WM_ENDSESSION:
-            if (wp) DestroyWindow(hwnd_);
+            if (wp) BeginShutdown();
             return 0;
         case WM_CLOSE:
-            DestroyWindow(hwnd_);
+            BeginShutdown();
             return 0;
         case WM_DESTROY:
             UnregisterHotKey(hwnd_, kHotkeyQuit);
@@ -833,22 +911,77 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
+// Setup must not close a development copy or a window in a different installation.
+bool InstalledImage(HANDLE process, const std::wstring& directory, const wchar_t* name) {
+    wchar_t image[MAX_PATH];
+    DWORD length = ARRAYSIZE(image);
+    return QueryFullProcessImageNameW(process, 0, image, &length) &&
+           maintenance::MatchesImage(directory, std::wstring(image, length), name);
+}
+
+// The settings window flushes its editor on WM_CLOSE. If that is cancelled,
+// a modal dialog is open, or termination cannot be confirmed, leave the files alone.
+bool CloseInstalledSettings(const std::wstring& directory) {
+    HANDLE single = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\MacWin_SettingsApp_v1");
+    if (!single) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    struct Search {
+        const std::wstring& directory;
+        HANDLE process = nullptr;
+    } search{directory};
+    EnumWindows([](HWND window, LPARAM data) -> BOOL {
+        if (!IsWindowVisible(window) || !IsWindowEnabled(window) || GetWindow(window, GW_OWNER) ||
+            (GetWindowLongW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))) return TRUE;
+        auto& state = *reinterpret_cast<Search*>(data);
+        DWORD pid = 0;
+        if (!GetWindowThreadProcessId(window, &pid) || !pid) return TRUE;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+        if (!process) return TRUE;
+        DWORD current = 0;
+        if (InstalledImage(process, state.directory, MACWIN_SETTINGS_EXE) &&
+            GetWindowThreadProcessId(window, &current) && current == pid && PostMessageW(window, WM_CLOSE, 0, 0)) {
+            state.process = process;
+            return FALSE;
+        }
+        CloseHandle(process);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&search));
+    CloseHandle(single);
+    if (!search.process) return false;
+    bool closed = WaitForSingleObject(search.process, 15000) == WAIT_OBJECT_0;
+    CloseHandle(search.process);
+    return closed;
+}
+
 // --quit: asks a running instance (possibly elevated) to shut down and waits for it.
-int QuitRunning() {
+int QuitRunning(const std::wstring& directory = {}) {
     HWND running = FindWindowW(MACWIN_HOST_WNDCLASS, nullptr);
-    if (!running) return 0;
+    if (!running) return directory.empty() || CloseInstalledSettings(directory) ? 0 : 1;
     DWORD pid = 0;
-    GetWindowThreadProcessId(running, &pid);
-    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);   // may be refused for an elevated host
-    PostMessageW(running, RegisterWindowMessageW(MACWIN_QUIT_MESSAGE), 0, 0);
-    if (h) {
-        WaitForSingleObject(h, 15000);
-        CloseHandle(h);
-    } else {
-        for (int i = 0; i < 150 && IsWindow(running); ++i) Sleep(100);
-        Sleep(500);   // the process finishes its shutdown right after the window goes
+    if (!GetWindowThreadProcessId(running, &pid) || !pid) return 1;
+    HANDLE h = OpenProcess(SYNCHRONIZE | (directory.empty() ? 0 : PROCESS_QUERY_LIMITED_INFORMATION), FALSE, pid);
+    if (!directory.empty()) {
+        DWORD current = 0;
+        if (!h || !InstalledImage(h, directory, L"MacWin.exe") || !CloseInstalledSettings(directory) ||
+            !GetWindowThreadProcessId(running, &current) || current != pid) {
+            if (h) CloseHandle(h);
+            return 1;
+        }
     }
-    return 0;
+    // The host owns the single-instance mutex until shutdown finishes. An
+    // unelevated caller may be allowed to wait on it but not on the process.
+    bool mutex = !h;
+    if (mutex) h = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, MACWIN_SINGLE_INSTANCE);
+    UINT quit = RegisterWindowMessageW(MACWIN_QUIT_MESSAGE);
+    if (!quit || !PostMessageW(running, quit, 0, 0)) {
+        if (h) CloseHandle(h);
+        return 1;
+    }
+    if (!h) return 1;   // shutdown requested, but completion cannot be confirmed
+    DWORD result = WaitForSingleObject(h, 15000);
+    bool finished = result == WAIT_OBJECT_0 || (mutex && result == WAIT_ABANDONED);
+    if (mutex && finished) ReleaseMutex(h);
+    CloseHandle(h);
+    return finished ? 0 : result == WAIT_TIMEOUT ? 2 : 1;
 }
 
 // --overview: shows (or hides) the running instance's window overview.
@@ -864,7 +997,7 @@ int ShowOverview() {
 int Configure(const std::vector<std::wstring>& args) {
     SettingsStore store;
     store.InitPath();
-    store.Load();
+    if (!store.Load()) return 1;
     HostSettings& s = store.Get();
     for (const std::wstring& a : args) {
         size_t eq = a.find(L'=');
@@ -913,6 +1046,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         return std::wstring();
     };
 
+    if (has(L"--prepare-install")) {
+        auto directory = value(L"--prepare-install");
+        return directory.empty() ? 1 : QuitRunning(directory);
+    }
+    if (has(L"--query-updates")) {
+        using Choice = SettingsStore::UpdateChoice;
+        if (!maintenance::SameProfile(CurrentUserSid(), SessionUserSid(false))) return (int)Choice::Unknown;
+        const auto folder = RoamingDataDir();
+        if (folder.empty()) return (int)Choice::Unknown;
+        return (int)SettingsStore(folder + L"\\settings.json").ReadUpdateChoice();
+    }
+    if (has(L"--same-profile"))
+        return maintenance::SameProfile(CurrentUserSid(), SessionUserSid(false)) ? 0 : 1;
     if (has(L"--quit")) return QuitRunning();
     if (has(L"--overview")) return ShowOverview();
     if (has(L"--widget-snapshot")) {
@@ -961,7 +1107,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    LogInit();
+    LogInit(has(L"--trace-animations"));
     InstallCrashHandler();
     App app;
     int code = 0;

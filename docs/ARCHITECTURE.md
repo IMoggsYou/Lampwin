@@ -1,6 +1,8 @@
 # Architecture
 
-MacWin is three programs and a DLL that cooperate through a few named Windows objects.
+Lampwin has a 64-bit tray host, a WPF settings app, a 32-bit helper and two
+builds of the hook DLL. The processes share named Windows objects. The
+[compatibility notes](COMPATIBILITY.md) describe which windows keep native frames.
 
 ```mermaid
 flowchart LR
@@ -52,16 +54,27 @@ Restores, opening and closing work the same way in the other direction. A minimi
 snapshot is kept on the GPU (`snapshot_cache`, budget by GPU memory) so the restore can
 show the window before it is visible.
 
+## Switching between open windows
+
+The host tracks visible window lifetimes and foreground changes in
+`ActivationTracker`. A show or restore owns its first activation.
+Subsequent changes notify the island when it follows the active monitor.
+They never reach the renderer. Legacy profiles containing
+`genie.switchAnimations` are accepted without drawing an overlay.
+
 ## Window corners
 
-`src/hook/effects/corners.cpp` leaves every corner to DWM: windows it would leave square get
-`DWMWCP_ROUND`, and with borders off every window gets `DWMWA_COLOR_NONE` (`UpdateLook`; the
-program's own values are given back). The host always publishes `windowCorners=1` and
-`smoothCorners=1`. The region path only remains for a host that sets `smoothCorners=0`: it
-cuts windows that draw their own title bar (Chromium, Electron) to a squircle with
-`SetWindowRgn`, turns off the DWM border and backdrop for them, and adds two helper windows:
-a DirectComposition "shade" for the shadow and antialiased edge, and a transparent "grip" so
-the resize border still works.
+The host sets `smoothCorners=1` for the standard Windows 8 px circle. For a custom
+shape, `src/hook/effects/corners.cpp` checks that the window draws its entire visible
+frame (Chromium, Electron or GPUI, including Discord Phoenix). `UpdateCut` uses
+`SetWindowRgn` for a positive radius, hides the DWM border and adds a DirectComposition
+shade and a transparent resize grip. Zero radius uses `DWMWCP_DONOTROUND` alone.
+
+Windows with a system title bar, a layered surface or a system material stay with DWM.
+Lampwin never replaces the backdrop. A change to `DWMWA_SYSTEMBACKDROP_TYPE` posts a
+refresh to the owning thread to remove or reapply the region. `UpdateLook` handles
+native rounding and optional border hiding. When a cut ends, the program gets its
+latest corner and border preferences back.
 
 ## Island
 
@@ -72,8 +85,11 @@ reads what Windows already shows: the microphone and camera use it records for i
 icon (the CapabilityAccessManager consent store) for calls, the display paths for screen
 mirroring, airplane mode, the mobile broadband adapter, Core Audio for mute and the default
 output, and the power status; `widgets::MediaWatcher` with details gives the music, its
-cover and timeline. Its buttons press the media keys, mute the default microphone, stop a
-duplicated display or open Windows' settings pages. `src/host/island/island_audio.cpp`
+cover and timeline while music is enabled. Playback commands target the session
+shown on the island. A queue preserves consecutive clicks and drops commands for
+replaced sessions. The microphone indicator reports whether an app is using the microphone.
+For a wired duplicate pair the island requests extension. Wireless displays open
+Cast and complex wired layouts open display settings. `src/host/island/island_audio.cpp`
 listens to the music app's own sound (per-process WASAPI loopback, falling back to the whole
 output) and splits it into five bands with an FFT, only while the bars show; the call's bars
 use the microphone's peak meter. Springs move its shape; a change of
@@ -156,6 +172,11 @@ way in C# (`Loc.cs`) and C++ (`i18n.cpp`) from `i18n/*.json`.
 
 `src/host/updater.cpp`: at most once a day (or on request) the host asks the GitHub API
 for the latest release, downloads `MacWinSetup-X.Y.Z.exe` and `SHA256SUMS.txt` from that
-release (github.com / *.githubusercontent.com only), checks the SHA-256, and runs the
-installer silently. The state is written to `%LOCALAPPDATA%\MacWin\update.json` for the
-settings window.
+release. Both download paths must match the release tag. The host checks a unique
+SHA-256 entry and holds a read handle on the verified file through launch. Only
+the requested version can use a manual installation request. An automatic install
+requires both automatic settings to remain enabled. The state is written to
+`%LOCALAPPDATA%\MacWin\update.json` for the settings window. On restart, an
+unfinished installation is checked against the version that actually started.
+The checksum comes from the same GitHub release as the installer. Independent
+publisher verification still requires a trusted signing identity.

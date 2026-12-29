@@ -39,6 +39,8 @@ public partial class ExclusionsPage : UserControl
     private void RestoreDefaults_Click(object sender, RoutedEventArgs e)
     {
         if (_model is null) return;
-        foreach (string entry in Missing(_model).ToList()) _model.NoInject.Add(entry);
+        var missing = Missing(_model).ToList();
+        if (!Controls.ProgramList.CheckCapacity(this, _model.NoInject.Concat(missing))) return;
+        foreach (string entry in missing) _model.NoInject.Add(entry);
     }
 }

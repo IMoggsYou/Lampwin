@@ -23,7 +23,7 @@ body:
     attributes:
       label: Lampwin version
       description: Shown on the About page of the Lampwin settings.
-      placeholder: "1.0.0"
+      placeholder: "2.2.0"
     validations:
       required: true
   - type: input
@@ -43,7 +43,7 @@ body:
         - AMD
         - Intel
         - NVIDIA
-        - None (integrated graphics only)
+        - Other integrated graphics
         - Other / not sure
     validations:
       required: true
@@ -74,11 +74,17 @@ body:
       placeholder: "Notepad, Windows Terminal 1.21, Chrome 130, ..."
     validations:
       required: true
+  - type: input
+    id: displays
+    attributes:
+      label: Display setup
+      description: Include the affected monitor, scale and refresh rate if known.
+      placeholder: "2560 × 1440 at 125%, 144 Hz, one monitor"
   - type: textarea
     id: steps
     attributes:
       label: Steps to reproduce
-      description: What did you do, step by step?
+      description: Which settings were active? For window issues, distinguish switching focus from opening, closing, minimizing and restoring.
       placeholder: |
         1. Open ...
         2. Minimize the window ...
@@ -96,20 +102,16 @@ body:
     id: actual
     attributes:
       label: Actual behavior
-      description: What happened instead? A screenshot or a short screen recording helps a lot. You can drag files into this box.
+      description: What happened instead? A short recording of a blank test window can help. Remove private details first.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Logs and crash dumps
+      label: Redacted log excerpt
       description: |
-        Please attach (drag into this box) these files if they exist:
-
-        - `%LOCALAPPDATA%\MacWin\host.log`
-        - any dump from `%LOCALAPPDATA%\MacWin\crashes`
-
-        Paste `%LOCALAPPDATA%\MacWin` into the File Explorer address bar to open the folder. The files may contain names of your programs and file paths; look through them before you post.
+        Paste only the lines around the failure from `%LOCALAPPDATA%\MacWin\host.log`.
+        Remove usernames, paths and window titles. Never upload full logs, settings or crash dumps to a public issue.
     validations:
       required: false
   - type: textarea

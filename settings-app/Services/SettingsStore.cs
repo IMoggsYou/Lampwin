@@ -2,8 +2,6 @@
 // MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
 using System.IO;
-using System.Threading;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows.Threading;
@@ -22,17 +20,15 @@ public sealed class SettingsStore
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacWin");
     public static string FilePath { get; } = Path.Combine(Folder, "settings.json");
 
-    private static readonly JsonSerializerOptions WriteOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
-
+    private bool _hasFile;
     private readonly DispatcherTimer _saveTimer;
     private readonly FileSystemWatcher? _watcher;
     private JsonObject _root = new();
     private bool _loading;
-    private DateTime _lastWrite = DateTime.MinValue;
+    private JsonObject _baseline = new();
+    private bool _dirty;
+    private int _retries;
+    public event Action? SaveFailed;
 
     public SettingsModel Model { get; } = new();
 
@@ -49,7 +45,9 @@ public sealed class SettingsStore
         };
         Model.Changed += () =>
         {
-            if (_loading) return;
+            if (_loading || App.Snapshot) return;
+            _dirty = true;
+            _retries = 0;
             _saveTimer.Stop();
             _saveTimer.Start();
         };
@@ -76,17 +74,28 @@ public sealed class SettingsStore
     {
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            if ((DateTime.UtcNow - _lastWrite).TotalMilliseconds > 1500 && !_saveTimer.IsEnabled) Load();
+            if (_dirty) return;
+            try
+            {
+                var current = ReadRoot();
+                if (!JsonNode.DeepEquals(_root, current)) LoadDocument(current);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                App.Log(ex.Message);   // Leave the last good model in place.
+            }
         });
     }
 
-    public void Load()
+    public void Load() => LoadDocument(ReadRoot());
+
+    private void LoadDocument(JsonObject current)
     {
         _loading = true;
         Model.SuppressSideEffects = true;
         try
         {
-            _root = ReadRoot();
+            _root = current;
             WelcomePending = Bool(_root, "welcome", false);
             var m = Model;
             m.Enabled = Bool(_root, "enabled", true);
@@ -167,6 +176,9 @@ public sealed class SettingsStore
             m.FollowSun = Str(appearance, "schedule", "sun") != "times";
             m.DayStart = Str(appearance, "dayStart", "07:00");
             m.NightStart = Str(appearance, "nightStart", "19:00");
+            _baseline = BuildDocument();
+            _dirty = false;
+            _retries = 0;
         }
         finally
         {
@@ -178,34 +190,69 @@ public sealed class SettingsStore
     /// <summary>The welcome sheet was answered: it doesn't show again.</summary>
     public void FinishWelcome()
     {
-        _root.Remove("welcome");
         WelcomePending = false;
+        _dirty = true;
         _saveTimer.Stop();
         Save();
     }
 
-    /// <summary>Writes a pending change right away (window closing).</summary>
-    public void Flush()
+    /// <summary>Flush returns false if the current edit is still in memory only.</summary>
+    public bool Flush()
     {
-        if (!_saveTimer.IsEnabled) return;
         _saveTimer.Stop();
-        Save();
+        return !_dirty || Save(immediate: true);
     }
 
-    public void Save()
+    private bool Save(bool immediate = false)
     {
+        if (App.Snapshot) return true;
+        try
+        {
+            using var guard = SettingsDocument.Lock(FilePath);
+            var disk = ReadRoot();
+            var edited = BuildDocument();
+            bool remote = !JsonNode.DeepEquals(_root, disk);
+            var result = _hasFile ? SettingsDocument.Merge(_baseline, edited, _root, disk) : edited;
+            SettingsDocument.Write(FilePath, result, !_hasFile);
+            _hasFile = true;
+            _dirty = false;
+            _retries = 0;
+            if (remote) LoadDocument(result);
+            else
+            {
+                _root = result;
+                _baseline = edited;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            App.Log($"Settings: save failed ({ex.Message})");
+            // Only a sharing or lock violation can be resolved by a short retry.
+            bool busy = ex is IOException && (ex.HResult & 0xFFFF) is 32 or 33;
+            if (!immediate && busy && _retries++ < 3) _saveTimer.Start();
+            else if (!immediate) SaveFailed?.Invoke();
+            return false;
+        }
+        HostControl.NotifyReload();
+        return true;
+    }
+
+    private JsonObject BuildDocument()
+    {
+        var root = (JsonObject)_root.DeepClone();
+        if (!WelcomePending) root.Remove("welcome");
         var m = Model;
-        _root["enabled"] = m.Enabled;
-        _root["devMode"] = m.DevMode;
-        _root["devAllowlist"] = Array(m.DevAllowlist);
-        _root["noInject"] = Array(m.NoInject);
-        _root["language"] = m.Language;
-        var updates = _root["updates"] as JsonObject ?? new JsonObject();
+        root["enabled"] = m.Enabled;
+        root["devMode"] = m.DevMode;
+        root["devAllowlist"] = Array(m.DevAllowlist);
+        root["noInject"] = Array(m.NoInject);
+        root["language"] = m.Language;
+        var updates = root["updates"] as JsonObject ?? new JsonObject();
         updates["check"] = m.UpdateCheck;
         updates["autoInstall"] = m.UpdateAutoInstall;
         updates["prompt"] = m.UpdatePrompt;
-        _root["updates"] = updates;
-        var genie = _root["genie"] as JsonObject ?? new JsonObject();
+        root["updates"] = updates;
+        var genie = root["genie"] as JsonObject ?? new JsonObject();
         genie["style"] = SettingsModel.StyleNames[m.Style];
         genie["durationMs"] = (int)m.DurationMs;
         genie["restoreAnimation"] = m.Restore;
@@ -226,7 +273,7 @@ public sealed class SettingsStore
         genie.Remove("windowCorners");
         genie.Remove("smoothCorners");
         genie["windowBorders"] = m.WindowBorders;
-        var island = _root["island"] as JsonObject ?? new JsonObject();
+        var island = root["island"] as JsonObject ?? new JsonObject();
         island["enabled"] = m.IslandEnabled;
         island["music"] = m.IslandMusic;
         island["youtube"] = m.IslandYouTube;
@@ -240,24 +287,24 @@ public sealed class SettingsStore
         island["output"] = m.IslandOutput;
         island["hoverExpand"] = m.IslandHoverExpand;
         island["monitor"] = m.IslandMonitor == 1 ? "active" : "main";
-        _root["island"] = island;
+        root["island"] = island;
         genie["excludedPrograms"] = Array(m.Excluded);
-        _root["genie"] = genie;
-        var icons = _root["appIcons"] as JsonObject ?? new JsonObject();
+        root["genie"] = genie;
+        var icons = root["appIcons"] as JsonObject ?? new JsonObject();
         icons["enabled"] = m.AppIcons;
         var apps = new JsonObject();
         foreach (var c in m.AppIconChoices) apps[c.Program] = c.IconId;
         icons["apps"] = apps;
-        _root["appIcons"] = icons;
-        _root["widgets"] = SaveWidgets(m, _root["widgets"] as JsonObject ?? new JsonObject());
-        var desktop = _root["desktop"] as JsonObject ?? new JsonObject();
+        root["appIcons"] = icons;
+        root["widgets"] = SaveWidgets(m, root["widgets"] as JsonObject ?? new JsonObject());
+        var desktop = root["desktop"] as JsonObject ?? new JsonObject();
         var corners = new JsonObject();
         for (int i = 0; i < SettingsModel.CornerNames.Length; i++)
             corners[SettingsModel.CornerNames[i]] = SettingsModel.CornerActionNames[m.Corners[i]];
         desktop["hotCorners"] = corners;
         desktop["overviewHotkey"] = m.OverviewHotkey;
-        _root["desktop"] = desktop;
-        var appearance = _root["appearance"] as JsonObject ?? new JsonObject();
+        root["desktop"] = desktop;
+        var appearance = root["appearance"] as JsonObject ?? new JsonObject();
         appearance["darkMode"] = m.DarkModeSchedule;
         appearance["wallpaper"] = m.WallpaperSchedule;
         appearance["dayWallpaper"] = m.DayWallpaper;
@@ -265,45 +312,21 @@ public sealed class SettingsStore
         appearance["schedule"] = m.FollowSun ? "sun" : "times";
         appearance["dayStart"] = m.DayStart;
         appearance["nightStart"] = m.NightStart;
-        _root["appearance"] = appearance;
-
-        // A temporary file of our own: MacWin writes settings.json.tmp when it saves.
-        string tmp = $"{FilePath}.{Environment.ProcessId}.tmp";
-        try
-        {
-            File.WriteAllText(tmp, _root.ToJsonString(WriteOptions) + "\n");
-            _lastWrite = DateTime.UtcNow;
-            File.Move(tmp, FilePath, overwrite: true);
-            _lastWrite = DateTime.UtcNow;
-            HostControl.NotifyReload();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The file is briefly locked or about to be replaced (MacWin reading or writing it,
-            // a virus scanner): try again shortly, nothing is lost.
-            App.Log($"Settings: saving again shortly ({ex.Message})");
-            try
-            {
-                File.Delete(tmp);
-            }
-            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
-            {
-            }
-            _saveTimer.Start();
-        }
+        root["appearance"] = appearance;
+        return root;
     }
 
     /// <summary>The settings as a file to keep (General → Your settings).</summary>
     public string Export()
     {
-        Flush();
-        return SettingsTransfer.Export(ReadRoot(), Project.Version);
+        // An offline copy must include even the changes that could not be saved.
+        return SettingsTransfer.Export(Flush() ? ReadRoot() : BuildDocument(), Project.Version);
     }
 
-    /// <summary>Puts in an exported file's settings; false when `text` isn't one.</summary>
     public bool Import(string text)
     {
-        Flush();
+        if (!Flush()) throw new IOException(Loc.T("settings.error.unsaved"));
+        using var guard = SettingsDocument.Lock(FilePath);
         var settings = SettingsTransfer.Import(ReadRoot(), text);
         if (settings is null) return false;
         Replace(settings);
@@ -312,7 +335,8 @@ public sealed class SettingsStore
 
     public void RestoreDefaults()
     {
-        Flush();
+        if (!Flush()) throw new IOException(Loc.T("settings.error.unsaved"));
+        using var guard = SettingsDocument.Lock(FilePath);
         Replace(SettingsTransfer.Defaults(ReadRoot()));
     }
 
@@ -323,18 +347,22 @@ public sealed class SettingsStore
     // Throws IOException / UnauthorizedAccessException for the page to show.
     private void Replace(JsonObject root)
     {
-        if (File.Exists(FilePath)) File.Copy(FilePath, BackupPath, overwrite: true);
-        string tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, root.ToJsonString(WriteOptions) + "\n");
-        _lastWrite = DateTime.UtcNow;
-        File.Move(tmp, FilePath, overwrite: true);
-        _lastWrite = DateTime.UtcNow;
-        Load();
+        SettingsDocument.Write(FilePath, root, !_hasFile, BackupPath);
+        _hasFile = true;
+        LoadDocument(root);
         HostControl.NotifyReload();
     }
 
     /// <summary>The "language" setting, read before any window exists.</summary>
-    public static string ReadLanguage() => Str(ReadRoot(), "language", "auto");
+    public static string ReadLanguage()
+    {
+        try { return Str(SettingsDocument.Read(FilePath) ?? new JsonObject(), "language", "auto"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            App.Log(ex.Message);
+            return "auto";
+        }
+    }
 
     // The same defaults as the host (src/host/settings_store.h).
     private static readonly string[] DefaultDevAllowlist = ["notepad.exe", "macwintestwindow.exe"];
@@ -394,19 +422,12 @@ public sealed class SettingsStore
             widgets["place"] = new JsonObject { ["name"] = m.PlaceName, ["latitude"] = m.PlaceLatitude, ["longitude"] = m.PlaceLongitude };
         else
             widgets.Remove("place");
-        // Positions are MacWin's (it places widgets and saves where they are dragged): each
-        // widget starts from the file as it is now, so they are never overwritten.
-        var diskWidgets = ReadRoot()["widgets"] as JsonObject;
-        var onDisk = diskWidgets?["items"] as JsonArray;
-        // The rows on disk are counted the way MacWin's "grid" there says (whole or half cells).
-        if (diskWidgets?["grid"] is JsonNode grid) widgets["grid"] = grid.DeepClone();
         var known = widgets["items"] as JsonArray;
         var items = new JsonArray();
         foreach (var w in m.Widgets)
         {
-            JsonObject? Find(JsonArray? list) =>
-                list?.OfType<JsonObject>().FirstOrDefault(o => Str(o, "id", "") == w.Id)?.DeepClone() as JsonObject;
-            var item = Find(onDisk) ?? Find(known) ?? new JsonObject();
+            var item = known?.OfType<JsonObject>().FirstOrDefault(o => Str(o, "id", "") == w.Id)?.DeepClone()
+                       as JsonObject ?? new JsonObject();
             item["id"] = w.Id;
             item["type"] = w.Kind;
             item["size"] = w.Size;
@@ -420,31 +441,12 @@ public sealed class SettingsStore
         return widgets;
     }
 
-    private static JsonObject ReadRoot()
+    private JsonObject ReadRoot()
     {
-        // MacWin may be swapping in a new file this very moment: a few tries, and shared for
-        // deleting so its swap doesn't fail because of this read. Giving up too early would
-        // start from empty settings.
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                if (!File.Exists(FilePath)) return new JsonObject();
-                using var stream = new FileStream(FilePath, FileMode.Open, FileAccess.Read,
-                                                  FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                return JsonNode.Parse(reader.ReadToEnd()) as JsonObject ?? new JsonObject();
-            }
-            catch (Exception ex) when (attempt < 5 && ex is IOException or UnauthorizedAccessException)
-            {
-                Thread.Sleep(40);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-            {
-                App.Log($"Settings: can't read {FilePath}: {ex.Message}");
-                return new JsonObject();
-            }
-        }
+        var document = SettingsDocument.Read(FilePath);
+        if (document is null && _hasFile) throw new IOException("Settings file disappeared");
+        _hasFile = document is not null;
+        return document ?? new JsonObject();
     }
 
     private static bool Bool(JsonObject o, string key, bool fallback) =>

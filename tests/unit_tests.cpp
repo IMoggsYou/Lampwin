@@ -9,12 +9,25 @@
 #include <stdio.h>
 #include <string>
 #include <vector>
+#include <fstream>
+#include <filesystem>
 #include "common/strutil.h"
+#include "host/activation.h"
+#include "host/island/island_notes.h"
+#include "host/island/island_sources.h"
+#include "host/pending_lookup.h"
+#include "host/render/device_retry.h"
+#include "host/render/present_stats.h"
+#include "host/render/capture_alpha.h"
 #include "host/desktop/sun.h"
 #include "host/i18n.h"
 #include "host/render/genie_effect.h"
 #include "host/json.h"
+#include "host/maintenance.h"
+#include "host/settings_store.h"
+#include "host/window_worker.h"
 #include "host/updater.h"
+#include "host/update_transfer.h"
 #include "host/widgets/location.h"
 #include "host/widgets/media.h"
 #include "host/widgets/weather.h"
@@ -32,7 +45,121 @@ int g_failures = 0;
         }                                                                 \
     } while (0)
 
+void TestUpdateTransfer() {
+    HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(cancel);
+    if (!cancel) return;
+    for (int i = 0; i < 32; ++i) {
+        auto* transfer = new UpdateTransfer;
+        const auto context = reinterpret_cast<DWORD_PTR>(transfer);
+        auto complete = [&](DWORD status, void* data = nullptr, DWORD size = 0) {
+            UpdateTransfer::Callback(nullptr, context, status, data, size);
+        };
+        complete(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE);
+        CHECK(transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE));
+        complete(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE);
+        CHECK(transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE));
+        complete(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, transfer->buffer, sizeof(transfer->buffer));
+        CHECK(transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE) && transfer->bytes == sizeof(transfer->buffer));
+        WINHTTP_ASYNC_RESULT failure = {API_READ_DATA, ERROR_WINHTTP_CONNECTION_ERROR};
+        if (i % 2) {
+            complete(WINHTTP_CALLBACK_STATUS_REQUEST_ERROR, &failure, sizeof(failure));
+            CHECK(!transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE) &&
+                  GetLastError() == ERROR_WINHTTP_CONNECTION_ERROR);
+        } else {
+            std::thread stop([&] { SetEvent(cancel); });
+            CHECK(!transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE) &&
+                  GetLastError() == ERROR_OPERATION_ABORTED);
+            stop.join();
+            // A completion can arrive after the worker has given up its wait.
+            complete(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, transfer->buffer, 1);
+            CHECK(!transfer->Wait(cancel, WINHTTP_CALLBACK_STATUS_READ_COMPLETE));
+            ResetEvent(cancel);
+        }
+        complete(WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING);
+    }
+    CloseHandle(cancel);
+}
+
+void TestInstallerExit() {
+    namespace fs = std::filesystem;
+    wchar_t temp[MAX_PATH], file[MAX_PATH], exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH) || !GetTempPathW(MAX_PATH, temp) ||
+        !GetTempFileNameW(temp, L"mwu", 0, file)) {
+        CHECK(false);
+        return;
+    }
+    const fs::path path(file);
+    auto recorded = [&](const char* status) {
+        std::ifstream input(path);
+        std::string contents(std::istreambuf_iterator<char>(input), {});
+        return contents.find(std::string("\"status\": \"") + status + "\"") != std::string::npos;
+    };
+    // The test executable exits immediately, without touching a real installation.
+    // Even an exit code of zero cannot confirm success if the old host never stopped.
+    for (int code : {0, 1, 5}) {
+        Updater updater;
+        updater.Start(nullptr, 0, file);
+        CHECK(updater.SetInstalling() && recorded("installing"));
+        STARTUPINFOW info = {sizeof(info)};
+        PROCESS_INFORMATION pi = {};
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --installer-result " + std::to_wstring(code);
+        if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &info, &pi)) {
+            CHECK(false);
+            updater.Stop();
+            break;
+        }
+        CloseHandle(pi.hThread);
+        updater.ObserveInstaller(pi.hProcess);
+        const auto limit = GetTickCount64() + 5000;
+        while (updater.Status() == L"installing" && GetTickCount64() < limit) Sleep(1);
+        updater.Stop();
+        CHECK(updater.Status() == L"failedInstall" && recorded("failedInstall"));
+    }
+    {
+        Updater updater;
+        updater.Start(nullptr, 0, file);
+        CHECK(updater.SetInstalling());
+        updater.ObserveInstaller(nullptr);
+        CHECK(!updater.SetInstalling() && updater.Status() == L"installing");
+        updater.Stop();
+        CHECK(recorded("installing"));
+    }
+    {
+        Updater updater;
+        updater.Start(nullptr, 0, file);
+        CHECK(updater.Status() != L"installing");
+        CHECK(updater.SetInstalling());
+        // A live process is still waiting for the host to quit. Stop must
+        // interrupt the wait and leave the restart check intact.
+        HANDLE running = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
+        CHECK(running);
+        updater.ObserveInstaller(running);
+        CHECK(!updater.SetInstalling() && updater.Status() == L"installing");
+        updater.Stop();
+        CHECK(recorded("installing"));
+        HANDLE lock = CreateFileW(file, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(lock != INVALID_HANDLE_VALUE);
+        Updater locked;
+        locked.Start(nullptr, 0, file);
+        CHECK(!locked.SetInstalling() && locked.Status() == L"failedInstall");
+        locked.Stop();
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        CHECK(recorded("installing"));
+    }
+    CHECK(DeleteFileW(file));
+}
+
 void TestVersions() {
+    PresentStats frames;
+    CHECK(frames.Percentile(95) == 0 && frames.LongIntervals(0) == -1);
+    int64_t tick = 1;
+    frames.Record(tick);
+    for (int i = 100; i >= 1; --i) frames.Record(tick += i);
+    frames.Sort();
+    CHECK(frames.Percentile(95) == 95 && frames.Percentile(99) == 99 && frames.LongIntervals(60) == 10);
+    for (int i = 0; i < 4000; ++i) frames.Record(++tick);
+    CHECK(frames.intervals.size() == 4096 && frames.overflow == 4);
     CHECK(CompareVersions(L"1.0.0", L"1.0.0") == 0);
     CHECK(CompareVersions(L"v1.0.0", L"1.0.0") == 0);
     CHECK(CompareVersions(L"1.0.1", L"1.0.0") > 0);
@@ -84,6 +211,22 @@ void TestRelease() {
     CHECK(ParseLatestRelease(rename(kRelease, L"Lampwin"), &r));
     CHECK(r.installerUrl == L"https://github.com/IMoggsYou/Lampwin/releases/download/v1.2.0/MacWinSetup-1.2.0.exe");
     CHECK(!ParseLatestRelease(rename(kRelease, L"Other"), &r));
+    std::wstring mismatch = kRelease;
+    mismatch.replace(mismatch.find(L"v1.2.0"), 6, L"v1.2.1");
+    CHECK(!ParseLatestRelease(mismatch, &r));
+    mismatch = kRelease;
+    mismatch.replace(mismatch.find(L"download/v1.2.0"), 15, L"download/v1.2.4");
+    CHECK(!ParseLatestRelease(mismatch, &r));
+    mismatch = kRelease;
+    mismatch.replace(mismatch.find(L"MacWinSetup-1.2.0.exe\""), 21, L"MacWinSetup-1.2.1.exe");
+    CHECK(!ParseLatestRelease(mismatch, &r));
+    for (auto file : {L"MacWinSetup-1.2.0.exe", L"SHA256SUMS.txt"}) {
+        std::wstring duplicate = kRelease;
+        size_t begin = duplicate.find(L"{\"name\": \"" + std::wstring(file));
+        CHECK(begin != std::wstring::npos);
+        duplicate.insert(begin, duplicate.substr(begin, duplicate.find(L'}', begin) + 1 - begin) + L",");
+        CHECK(!ParseLatestRelease(duplicate, &r));
+    }
 
     std::wstring badName = kRelease;
     badName.replace(badName.find(L"\"MacWinSetup-1.2.0.exe\""), 23, L"\"..\\\\MacWinSetup.exe\"");
@@ -100,6 +243,7 @@ void TestSums() {
     CHECK(FindSha256(sums, L"MacWinSetup-1.2.0.exe") == L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     CHECK(FindSha256(sums, L"other.zip") == L"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
     CHECK(FindSha256(sums, L"Missing.exe").empty());
+    CHECK(FindSha256(sums + sums, L"MacWinSetup-1.2.0.exe").empty());
     CHECK(FindSha256("zz  MacWinSetup-1.2.0.exe\n", L"MacWinSetup-1.2.0.exe").empty());
 }
 
@@ -115,6 +259,16 @@ void TestHosts() {
 
 // A check never calls an unusable release "up to date" (what 1.3.1 did after the rename).
 void TestCheckOutcome() {
+    CHECK(MayInstallUpdate(L"2.2.0", L"", true, true));
+    CHECK(!MayInstallUpdate(L"2.2.0", L"", true, false));
+    CHECK(!MayInstallUpdate(L"2.2.0", L"", false, true));
+    CHECK(MayInstallUpdate(L"2.2.0", L"2.2.0", false, false));
+    CHECK(!MayInstallUpdate(L"2.2.0", L"2.1.1", true, true));
+    CHECK(!MayInstallUpdate(L"", L"", true, true));
+    CHECK(RestartUpdateStatus(L"installing", L"2.1.1", L"2.2.0", L"2.1.1", true) == L"failedInstall");
+    CHECK(RestartUpdateStatus(L"installing", L"2.1.1", L"2.2.0", L"2.2.0", true) == L"upToDate");
+    CHECK(RestartUpdateStatus(L"downloading", L"", L"", L"2.1.1", true) == L"failedInstall");
+    CHECK(RestartUpdateStatus(L"failed", L"", L"", L"2.1.1", true) == L"idle");
     CHECK(CheckOutcome(true, 200, true, true, true, L"idle") == L"available");
     CHECK(CheckOutcome(true, 200, true, false, false, L"idle") == L"upToDate");
     CHECK(CheckOutcome(false, 404, false, false, true, L"idle") == L"upToDate");
@@ -183,6 +337,363 @@ void TestJson() {
     CHECK(again.Get(L"name") && again.Get(L"name")->str == L"a\"b\\c\u00e9");
     CHECK(again.Get(L"language") && again.Get(L"language")->str == L"pl");
     CHECK(again.members.front().first == L"future");   // order kept
+}
+
+void TestSettingsFiles() {
+    CHECK(ProgramListFits({}));
+    CHECK(ProgramListFits({std::wstring(2046, L'ą')}));
+    CHECK(!ProgramListFits({std::wstring(2047, L'ą')}));
+    CHECK(ProgramListFits({std::wstring(2043, L'a'), L"\U0001F510"}));
+    CHECK(!ProgramListFits({std::wstring(2044, L'a'), L"\U0001F510"}));
+    CHECK(!ProgramListFits({std::wstring(L"foo\0bar", 7)}));
+    HostSettings a;
+    HostSettings b;
+    b.widgets.items.push_back({});
+    b.widgets.items[0].text = L"note";
+    SettingsChanges note(a, b);
+    CHECK(note.widgets && !note.island && !note.frames && !note.publish && !note.appearance && !note.desktop);
+    b = a;
+    b.genie.durationMs++;
+    CHECK(SettingsChanges(a, b).publish && !SettingsChanges(a, b).frames);
+    b.genie.cornerRadius++;
+    CHECK(SettingsChanges(a, b).frames);
+    b = a;
+    b.island.youtube = !b.island.youtube;
+    CHECK(SettingsChanges(a, b).widgets && SettingsChanges(a, b).island && !SettingsChanges(a, b).frames);
+    b = a;
+    b.noInject.clear();
+    CHECK(SettingsChanges(a, b).policy && SettingsChanges(a, b).frames);
+    namespace fs = std::filesystem;
+    wchar_t temp[MAX_PATH], file[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, temp) || !GetTempFileNameW(temp, L"mwt", 0, file)) {
+        CHECK(false);
+        return;
+    }
+    const fs::path path(file);
+    auto write = [&](const std::string& data) {
+        std::ofstream out(path, std::ios::binary);
+        out << data;
+        CHECK(out.good());
+    };
+    auto read = [&]() {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::string valid = R"({"settingsVersion":2,"language":"pl","future":{"id":17}})";
+    SettingsStore store(file);
+    using Choice = SettingsStore::UpdateChoice;
+    write("{\"updates\": {\r\n \"autoInstall\"\t:\nfalse}, \"settingsVersion\":1}");
+    const auto untouched = read();
+    CHECK(store.ReadUpdateChoice() == Choice::Manual && read() == untouched);
+    write(R"({"other":{"autoInstall":false},"updates":{"check":true}})");
+    CHECK(store.ReadUpdateChoice() == Choice::Automatic);
+    write(R"({"updates":{"check":false,"autoInstall":true}})");
+    CHECK(store.ReadUpdateChoice() == Choice::Disabled);
+    for (const auto* invalid : {R"({"updates":{"autoInstall":"true"}})", R"({"updates":null})",
+                                R"({"updates":{"check":42}})", R"({"updates":)"}) {
+        write(invalid);
+        CHECK(store.ReadUpdateChoice() == Choice::Unknown && read() == invalid);
+    }
+    // Profiles created by a preview can still contain the retired highlight setting.
+    for (const char* profile : {R"({"settingsVersion":2,"genie":{"switchAnimations":true}})",
+                                R"({"settingsVersion":2,"genie":{"switchAnimations":false}})"}) {
+        write(profile);
+        CHECK(store.Load() && store.Get().genie.restore);
+        store.Get().genie.restore = false;
+        SettingsStore reader(file);
+        CHECK(store.Save() && reader.Load() && !reader.Get().genie.restore);
+    }
+    write(R"({"settingsVersion":2,"appearance":{"dayStart":" 8:5 ","nightStart":"23:59"}})");
+    CHECK(store.Load() && store.Get().appearance.dayStartMinutes == 485 &&
+          store.Get().appearance.nightStartMinutes == 1439);
+    write(R"({"settingsVersion":2,"appearance":{"dayStart":"8:10x","nightStart":"24:00"}})");
+    CHECK(store.Load() && store.Get().appearance.dayStartMinutes == 420 &&
+          store.Get().appearance.nightStartMinutes == 1140);
+    for (size_t n : {1048575u, 1048576u}) {
+        std::string large = valid;
+        large.resize(n, ' ');
+        write(large);
+        CHECK(store.Load() && store.Get().language == L"pl");
+        CHECK(read() == large);
+    }
+    std::vector<std::string> bad = {"", "[]", "{", R"({"x":1,"x":2})", R"({"x":"\uD800"})",
+        R"({"x":"\u0x10"})", R"({"n":1e9999})", R"({"n":+1})", R"({"n":01})", R"({"n":2.})",
+        "{\"x\":\"\xff\"}", "{\"x\":\"\n\"}", valid + std::string(1048577 - valid.size(), ' ')};
+    for (const auto& data : bad) {
+        write(data);
+        CHECK(!store.Load() && !store.Save() && store.Get().language == L"pl");
+        SettingsStore first(file);
+        CHECK(!first.Load() && !first.Save());
+        CHECK(read() == data);
+    }
+    write(valid);
+    CHECK(store.Load());
+    std::string tooLong = R"({"settingsVersion":2,"noInject":[")" + std::string(2047, 'b') + R"("]})";
+    write(tooLong);
+    CHECK(!store.Load() && store.Get().language == L"pl" && read() == tooLong);
+    write(R"({"settingsVersion":2,"noInject":[]})");
+    CHECK(store.Load() && store.Get().noInject.empty());
+    write(R"({"settingsVersion":1,"noInject":["custom.exe"]})");
+    CHECK(store.Load() && store.Get().noInject.size() == DefaultNoInject().size() + 1);
+    std::string migrated = read();
+    CHECK(store.Load() && read() == migrated && store.Get().noInject[0] == L"custom.exe");
+    write(valid);
+    CHECK(store.Load());
+    HANDLE lock = CreateFileW(file, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    CHECK(store.ReadUpdateChoice() == Choice::Unknown);
+    CHECK(!store.Save() && !store.Load() && !store.Save());
+    CloseHandle(lock);
+    CHECK(read() == valid && store.Load());
+    store.Get().language.assign(1048577, L'x');
+    CHECK(!store.Save() && read() == valid);
+    CHECK(store.Load());
+    write("{");
+    CHECK(!store.Save() && read() == "{");
+    fs::remove(path);
+    CHECK(!store.Load() && !fs::exists(path));
+    SettingsStore fresh(file);
+    CHECK(fresh.Load() && read().find("\"welcome\": true") != std::string::npos);
+    CHECK(fresh.Save() && fresh.Load());
+    write(R"({"settingsVersion":2,"enabled":true,"widgets":{"grid":"halves","items":[)"
+          R"({"type":"notes","id":"n","text":"old","row":4,"col":0,"custom":99}]}})");
+    SettingsStore tray(file), desktop(file), notes(file);
+    CHECK(tray.Load() && desktop.Load() && notes.Load());
+    if (!desktop.Get().widgets.items.empty() && !notes.Get().widgets.items.empty()) {
+        tray.Get().enabled = false;
+        desktop.Get().widgets.items[0].row = 8;
+        notes.Get().widgets.items[0].text = L"new";
+        CHECK(notes.Save() && tray.Save() && desktop.Save());
+        CHECK(!desktop.Get().enabled && desktop.Get().widgets.items[0].row == 8);
+        CHECK(desktop.Get().widgets.items[0].text == L"new" && read().find("\"custom\": 99") != std::string::npos);
+        tray.Get().widgets.items[0].row = 9;
+        CHECK(!tray.Save());
+        CHECK(tray.Load() && tray.Get().widgets.items[0].row == 8);
+        desktop.Get().widgets.items.clear();
+        CHECK(desktop.Save());
+        tray.Get().widgets.items[0].text = L"late edit";
+        CHECK(!tray.Save() && tray.Load() && tray.Get().widgets.items.empty());
+    } else CHECK(false);
+    std::wstring lockPath = path.wstring() + L".lock";
+    lock = CreateFileW(lockPath.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    tray.Get().enabled = true;
+    CHECK(!tray.Save() && !tray.Get().enabled);
+    CloseHandle(lock);
+    CHECK(tray.Save());
+    fs::remove(path);
+    fs::remove(lockPath);
+}
+
+void TestPendingLookup() {
+    PendingLookup<int> pending;
+    HWND h = (HWND)3;
+    int a = 1, b = 2;
+    std::vector<int> completed;
+    auto done = [&](int* job, DockTarget dock) { completed.push_back(*job + dock.x); };
+    auto first = pending.Begin(h, &a, DockTarget{10, 0, 0, false});
+    CHECK(first && !pending.Begin(h, &b, {}));
+    CHECK(pending.Take(h, 0, done));
+    auto second = pending.Begin(h, &b, DockTarget{20, 0, 0, false});
+    CHECK(!pending.Take(h, first, done));
+    CHECK(pending.Take(h, second, done));
+    CHECK(!pending.Take(h, second, done));
+    CHECK(completed.size() == 2 && completed[0] == 11 && completed[1] == 22);
+    for (int i = 0; i < 100; ++i) {
+        auto ticket = pending.Begin(h, &a, {});
+        std::thread locator([&] { pending.Take(h, ticket, done); });
+        pending.Take(h, 0, done);
+        locator.join();
+    }
+    CHECK(completed.size() == 102);
+}
+
+void TestNotes() {
+    widgets::MediaCommands commands;
+    widgets::MediaInfo song;
+    using Button = widgets::MediaCommand;
+    Button got = Button::PlayPause;
+    CHECK(!commands.Push(Button::Next, song));
+    song.present = true;
+    song.source = L"player";
+    song.session = 4;
+    CHECK(commands.Push(Button::Next, song) && commands.Push(Button::Next, song));
+    CHECK(commands.Push(Button::Previous, song));
+    CHECK(commands.Pop(song, &got) && got == Button::Next);
+    CHECK(commands.Pop(song, &got) && got == Button::Next);
+    CHECK(commands.Pop(song, &got) && got == Button::Previous);
+    CHECK(!commands.Pop(song, &got));
+    CHECK(commands.Push(Button::PlayPause, song));
+    ++song.session;
+    CHECK(!commands.Pop(song, &got));
+    CHECK(commands.Push(Button::Previous, song));
+    song.source = L"replacement";
+    CHECK(!commands.Pop(song, &got));
+    widgets::CoverRetry retry;
+    CHECK(retry.Needed(false, false, 1));
+    CHECK(!retry.Needed(true, false, 2000));
+    CHECK(retry.Needed(true, false, 2001));
+    CHECK(!retry.Needed(true, true, 6002));
+    CHECK(retry.Needed(false, true, 6003));
+    song.present = true;
+    auto otherAlbum = song;
+    CHECK(song.SameTrack(otherAlbum));
+    otherAlbum.album = L"Live";
+    CHECK(!song.SameTrack(otherAlbum));
+    DISPLAYCONFIG_PATH_INFO paths[3] = {};
+    paths[2].sourceInfo.id = 1;
+    CHECK(island::Duplicated(paths, 0) && !island::Duplicated(paths, 2));
+    paths[1].sourceInfo.adapterId.HighPart = 1;
+    CHECK(!island::Duplicated(paths, 0));
+    using island::View;
+    island::Notes notes;
+    notes.Push(View::Output, 3200, 0);
+    CHECK(notes.Next(0, false) == View::Output);
+    notes.Push(View::Silent, 2600, 10);
+    notes.Push(View::Sound, 2600, 15);
+    notes.Push(View::LowBattery, 4000, 20);
+    CHECK(notes.Next(20, true) == View::LowBattery);
+    CHECK(notes.Next(4021, false) == View::Sound);
+    CHECK(notes.Next(6000, false) == View::None);
+    notes.Push(View::AirplaneOn, 1000, 7000);
+    CHECK(notes.Next(7000, false) == View::AirplaneOn);
+    notes.Push(View::AirplaneOff, 1500, 7010);
+    CHECK(notes.Next(9000, true) == View::AirplaneOff);
+    notes.Filter([](View v) { return v == View::Output; });
+    CHECK(notes.Next(9001, true) == View::None);
+}
+
+void TestActivation() {
+    ActivationTracker model;
+    HWND a = (HWND)1, b = (HWND)2, c = (HWND)3;
+    model.Visible(a, 1, 11, true);
+    model.Visible(b, 2, 22, true);
+    CHECK(model.Focus(a, 1, 11, 0) && !model.Consume().target.hwnd);
+    for (DWORD i = 0; i < 100; ++i) {
+        HWND target = i % 2 ? a : b;
+        DWORD pid = i % 2 ? 1 : 2;
+        CHECK(model.Focus(target, pid, pid * 11, i));
+        CHECK(!model.Focus(target, pid, pid * 11, i));
+        Activation change = model.Consume();
+        CHECK(change.target.hwnd == target && change.source.hwnd != target && change.eventTime == i);
+        CHECK(!model.Consume().target.hwnd);
+    }
+    model.Focus(b, 2, 22, 100);
+    model.Focus(c, 3, 33, 101);
+    CHECK(!model.Consume().target.hwnd);  // first show overrides the old request
+    model.Focus(a, 1, 11, 102);
+    model.Focus(b, 2, 22, 103);
+    auto latest = model.Consume();
+    CHECK(latest.target.hwnd == b && latest.source.hwnd == a);
+    model.Focus(a, 1, 11, 104);
+    model.Forget(a);
+    CHECK(!model.Consume().target.hwnd);
+    model.Focus(b, 2, 22, 105);
+    model.Forget(b);
+    model.Focus(b, 2, 22, 106);
+    CHECK(!model.Consume().target.hwnd);
+    model.Focus(c, 3, 33, 107);
+    model.Focus(b, 2, 22, 108);
+    CHECK(model.Consume().target.generation != latest.target.generation);
+    model.Focus(c, 3, 34, 109);
+    CHECK(!model.Consume().target.hwnd);
+    model.Reset();
+    CHECK(model.Focus(a, 1, 11, 110) && !model.Consume().target.hwnd);
+    // A desktop reorder can arrive first or be the only indication of the
+    // foreground change. It must not turn a first show into a second effect.
+    model.Visible(b, 2, 22, true);
+    CHECK(!model.CanReconcile(a, 1, 11));
+    CHECK(!model.CanReconcile(b, 2, 23) && !model.CanReconcile(b, 3, 22));
+    CHECK(!model.CanReconcile(c, 3, 33));
+    model.Visible(c, 3, 33);
+    CHECK(!model.CanReconcile(c, 3, 33));
+    for (DWORD i = 0; i < 100; ++i) {
+        HWND target = i % 2 ? a : b;
+        DWORD pid = i % 2 ? 1 : 2;
+        // Include a missing primary event, duplicates, and both arrival orders.
+        bool primaryFirst = i % 3 == 1;
+        if (primaryFirst) CHECK(model.Focus(target, pid, pid * 11, i));
+        bool repair = model.CanReconcile(target, pid, pid * 11);
+        CHECK(repair != primaryFirst);
+        if (repair) CHECK(model.Focus(target, pid, pid * 11, i));
+        if (i % 3 == 2) CHECK(!model.Focus(target, pid, pid * 11, i));
+        CHECK(!model.CanReconcile(target, pid, pid * 11));
+        auto change = model.Consume();
+        CHECK(change.target.hwnd == target && change.source.hwnd == (target == a ? b : a));
+        CHECK(model.Consume().sequence == 0);
+    }
+    model.Forget(b);
+    CHECK(!model.CanReconcile(b, 2, 22));
+    model.Visible(b, 2, 22);
+    CHECK(!model.CanReconcile(b, 2, 22));
+}
+
+void TestMaintenance() {
+    using namespace maintenance;
+    CHECK(!SameProfile(L"", L"") && !SameProfile(L"admin", L""));
+    CHECK(!SameProfile(L"admin", L"desktop") && SameProfile(L"desktop", L"desktop"));
+    const wchar_t* root = L"C:\\Program Files\\MacWin";
+    CHECK(MatchesImage(root, L"C:\\Program Files\\MacWin\\MACWIN.EXE", L"MacWin.exe"));
+    CHECK(MatchesImage(L"C:\\MacWin\\", L"C:\\MacWin\\MacWin.Settings.exe", L"macwin.settings.exe"));
+    CHECK(!MatchesImage(root, L"C:\\Program Files\\MacWinDev\\MacWin.exe", L"MacWin.exe"));
+    CHECK(!MatchesImage(root, L"C:\\Development\\MacWin.exe", L"MacWin.exe"));
+    CHECK(!MatchesImage(root, L"C:\\Program Files\\MacWin\\Other.exe", L"MacWin.exe"));
+    CHECK(!MatchesImage(L"", L"MacWin.exe", L"MacWin.exe"));
+}
+
+void TestWindowWorker() {
+    // Hidden test windows only. Every failed Create must allow another Apply,
+    // including Stop before Ready and reactivation during cleanup.
+    constexpr UINT notice = WM_APP + 31, update = WM_APP + 32;
+    HWND owner = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    CHECK(owner);
+    if (!owner) return;
+    WindowWorker<int> worker;
+    worker.Init(owner, notice, update, [](HWND owner, UINT msg, std::unique_ptr<int> first) {
+        if (*first < 0) return;   // simulate a failed control window creation
+        HWND target = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+        if (!target) return;
+        if (PostMessageW(owner, msg, kWorkerReady, (LPARAM)target)) {
+            MSG m;
+            while (GetMessageW(&m, target, 0, 0) > 0) {
+                if (m.message == kWorkerStop) break;
+                if (m.message == update) {
+                    std::unique_ptr<int> next((int*)m.lParam);
+                    PostMessageW(owner, msg, 3, *next);
+                }
+            }
+        }
+        DestroyWindow(target);
+    });
+    auto receive = [&](WPARAM expected, LPARAM value = 0) {
+        ULONGLONG deadline = GetTickCount64() + 3000;
+        while (GetTickCount64() < deadline) {
+            MSG m;
+            if (PeekMessageW(&m, owner, notice, notice, PM_REMOVE)) {
+                worker.OnMessage(m.wParam, m.lParam);
+                return m.wParam == expected && (expected != 3 || m.lParam == value);
+            }
+            if (MsgWaitForMultipleObjectsEx(0, nullptr, 100, QS_POSTMESSAGE, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+                return false;
+        }
+        return false;
+    };
+    for (int i = 0; i < 100; ++i) {
+        worker.Apply(-1);
+        if (!receive(kWorkerDone) || worker.Busy()) { CHECK(false); break; }
+        worker.Apply(1);
+        worker.Stop();
+        if (!receive(kWorkerReady)) { CHECK(false); break; }
+        worker.Apply(2);
+        if (!receive(kWorkerDone) || !worker.Busy()) { CHECK(false); break; }
+        worker.Apply(3);
+        worker.Apply(4);
+        if (!receive(kWorkerReady) || !receive(3, 4)) { CHECK(false); break; }
+        worker.Stop();
+        if (!receive(kWorkerDone) || worker.Busy()) { CHECK(false); break; }
+    }
+    CHECK(!worker.Busy());
+    DestroyWindow(owner);
 }
 
 void TestWidgetGrid() {
@@ -348,7 +859,41 @@ void TestLocation() {
 
 // The genie's time curves must stay symmetric (a running genie turns around without a
 // jump), and every style must start on the window and end faded out.
+void TestCaptureAlpha() {
+    const RECT crop = {1, 0, 101, 1};
+    DWORD pixels[102] = {};
+    pixels[0] = pixels[101] = 0xffffffff;
+    CHECK(!mw::MissingGdiAlpha(pixels, 102, crop, false));
+    for (int zeros : {49, 50, 51, 90, 99}) {
+        for (int x = 1; x <= 100; ++x) pixels[x] = x <= zeros ? 0 : 0x80402010;
+        CHECK(!mw::MissingGdiAlpha(pixels, 102, crop, false));
+        CHECK(!mw::MissingGdiAlpha(pixels, 102, crop, true));
+    }
+    for (int x = 1; x <= 100; ++x) pixels[x] = 0x00aabbcc;
+    CHECK(mw::MissingGdiAlpha(pixels, 102, crop, false));
+    CHECK(!mw::MissingGdiAlpha(pixels, 102, crop, true));
+    pixels[99] = 0x01000000;
+    CHECK(!mw::MissingGdiAlpha(pixels, 102, crop, false));
+}
+
 void TestGenieCurves() {
+    DeviceRetry retry;
+    ULONGLONG now = 0xffffffffu;
+    CHECK(retry.Timeout(now) == INFINITE);
+    retry.Lost(now);
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        CHECK(retry.Timeout(now) == 0);
+        retry.Failed(now);
+        DWORD wait = retry.Timeout(now);
+        CHECK(wait >= 250 && wait <= 30000 && (attempt < 7 || wait == 30000));
+        now += wait;
+        CHECK(retry.Timeout(now - 1) == 1);
+    }
+    retry.Ready();
+    CHECK(!retry.Pending() && retry.Timeout(now) == INFINITE);
+    retry.Lost(now);
+    retry.Failed(now);
+    CHECK(retry.Timeout(now) == 250);
     for (int style : {kGenieModern, kGenieClassic, kGenieScale}) {
         GenieParams g = {};
         g.style = style;
@@ -364,6 +909,12 @@ void TestGenieCurves() {
             g.closing = closing;
             CHECK(GenieEase(g, 0.0f) == 0.0f && GenieEase(g, 1.0f) == 1.0f);
             CHECK(GenieFade(g, 0.0f) == 1.0f && GenieFade(g, 1.0f) == 0.0f);
+            if (!closing) {
+                for (int i = 0; i <= 1000; ++i) {
+                    float raw = i / 1000.0f;
+                    CHECK(fabsf(GenieProgress(g, true, raw) - GenieProgress(g, false, 1 - raw)) < 1e-5f);
+                }
+            }
         }
     }
     // Pieces flying together slow down as they settle: the opening curve ends flat.
@@ -435,21 +986,51 @@ void TestSun() {
 
 }  // namespace
 
-int wmain() {
+int RunSettingsWriter(const wchar_t* token);
+bool TestPublishedRelease(HANDLE file, HANDLE cancel);
+
+int VerifyPublishedRelease() {
+    const wchar_t* environment = _wgetenv(L"LAMPWIN_RUNNER_ENVIRONMENT");
+    if (!environment || wcscmp(environment, L"github-hosted") || !_wgetenv(L"GITHUB_ACTIONS")) return 2;
+    wchar_t temp[MAX_PATH], name[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, temp) || !GetTempFileNameW(temp, L"mwu", 0, name)) return 3;
+    HANDLE file = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 4;
+    HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    bool ok = cancel && TestPublishedRelease(file, cancel);
+    if (cancel) CloseHandle(cancel);
+    CloseHandle(file);
+    return ok ? 0 : 5;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && wcscmp(argv[1], L"--check-release") == 0) return VerifyPublishedRelease();
+    if (argc == 3 && wcscmp(argv[1], L"--installer-result") == 0) return _wtoi(argv[2]);
+    if (argc == 3 && wcscmp(argv[1], L"--writer") == 0) return RunSettingsWriter(argv[2]);
     TestVersions();
     TestRelease();
     TestSums();
     TestHosts();
     TestCheckOutcome();
+    TestUpdateTransfer();
+    TestInstallerExit();
     TestLanguages();
     TestProgramLists();
     TestJson();
+    TestSettingsFiles();
+    TestPendingLookup();
+    TestNotes();
+    TestActivation();
+    TestMaintenance();
+    TestWindowWorker();
     TestWidgetGrid();
     TestWidgetNames();
     TestCountdown();
     TestMediaAppName();
     TestForecast();
     TestLocation();
+    TestCaptureAlpha();
     TestGenieCurves();
     TestSun();
     if (g_failures) {

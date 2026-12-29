@@ -33,6 +33,8 @@
 // Posted to top-level windows: wParam 0 = re-cut the corners to the current settings,
 // 1 = remove MacWin's corners. The hook DLL answers it in DefWindowProc.
 #define MACWIN_CORNERS_MESSAGE    L"MacWin_" MACWIN_NS L"Corners_v1"          // RegisterWindowMessage
+// Window property, never a pointer. Radius in window pixels, then smoothing (low byte).
+#define MACWIN_REGION_PROP        L"MacWin_" MACWIN_NS L"Region_v1"
 // Shows (or hides) the window overview; `MacWin.exe --overview` posts it, so a mouse button
 // or a shortcut of another program can open the overview.
 #define MACWIN_OVERVIEW_MESSAGE   L"MacWin_" MACWIN_NS L"Overview_v1"         // RegisterWindowMessage

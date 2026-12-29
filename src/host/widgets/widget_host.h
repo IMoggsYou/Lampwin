@@ -4,7 +4,7 @@
 #pragma once
 #include <windows.h>
 #include <string>
-#include <thread>
+#include "host/window_worker.h"
 #include <vector>
 #include "host/widgets/widget_config.h"
 #include "host/widgets/widget_draw.h"
@@ -22,6 +22,13 @@ enum Request : WPARAM {
     kHideAll,        // turn "Show widgets" off
 };
 
+struct Update {
+    Config config;
+    Texts texts;
+    std::wstring locale;
+    bool rtl = false;
+};
+
 class WidgetHost {
 public:
     ~WidgetHost() { Stop(); }
@@ -30,15 +37,12 @@ public:
     // New settings, texts or language (main thread). Starts the thread when there is a
     // widget to show and stops it when there is none.
     void Apply(const Config& config, const Texts& texts, const std::wstring& locale, bool rtl);
-    void Stop();
+    void Stop() { worker_.Stop(); }
+    bool Busy() const { return worker_.Busy(); }
+    void OnMessage(WPARAM request, LPARAM value) { worker_.OnMessage(request, value); }
 
 private:
-    bool Start();
-
-    HWND notify_ = nullptr;
-    UINT msg_ = 0;
-    std::thread thread_;
-    HWND control_ = nullptr;   // the widget thread's own window
+    WindowWorker<Update> worker_;
 };
 
 }  // namespace widgets

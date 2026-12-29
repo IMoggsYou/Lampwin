@@ -220,14 +220,14 @@ public partial class PrivacyPage : UserControl
         UpdateUi();
         try
         {
-            await Task.Run(WindowsPrivacySystem.RestartExplorer);
-            _explorerPending = false;
-            _message = Text("status.applied");
+            _explorerPending = !await Task.Run(Native.RestartShellAsync);
+            _message = _explorerPending ? Loc.T("settings.shell.restartFailed") : Text("status.applied");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or
                                    TimeoutException)
         {
             App.Log($"Privacy: Explorer didn't restart: {ex.Message}");
+            _message = Loc.T("settings.shell.restartFailed");
         }
         _work = null;
         await RefreshAsync();
@@ -256,6 +256,8 @@ public partial class PrivacyPage : UserControl
     private string? Summary(IReadOnlyList<PrivacyResult> results, string doneKey)
     {
         if (results.Count == 0) return null;
+        if (results.All(r => r.Ok) && results.Any(r => r.PendingInstallation))
+            return Loc.T("settings.privacy.status.storePending");
         if (results.All(r => r.Ok)) return Text(doneKey);
         if (results.Any(r => r.Error == PrivacyErrors.Cancelled)) return Loc.T("settings.privacy.status.cancelled");
         if (results.Any(r => r.Error == PrivacyErrors.Backup)) return Loc.T("settings.privacy.status.backupFailed");

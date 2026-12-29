@@ -13,6 +13,7 @@ SRWLOCK g_logLock = SRWLOCK_INIT;
 HANDLE g_logFile = INVALID_HANDLE_VALUE;
 LARGE_INTEGER g_qpcFreq, g_qpcStart;
 ULONGLONG g_logBytes = 0;
+bool g_traceAnimations = false;
 // A log that grows past this starts over (the full one becomes the .old one).
 const ULONGLONG kMaxLogBytes = 4ull << 20;
 
@@ -60,7 +61,21 @@ std::wstring LogPath() {
 #endif
 }
 
-void LogInit() {
+bool TraceAnimations() {
+    return g_traceAnimations;
+}
+
+// Fixture input and foreground observations share a clock, independent of rendering.
+void TraceSwitch(uint64_t sequence, unsigned long pid, const wchar_t* result, unsigned long lagMs) {
+    if (!g_traceAnimations) return;
+    LARGE_INTEGER tick;
+    QueryPerformanceCounter(&tick);
+    Log(L"trace=switch seq=%llu pid=%lu result=%ls qpc=%lld freq=%lld lag_ms=%lu",
+        sequence, pid, result, tick.QuadPart, g_qpcFreq.QuadPart, lagMs);
+}
+
+void LogInit(bool traceAnimations) {
+    g_traceAnimations = traceAnimations;
     QueryPerformanceFrequency(&g_qpcFreq);
     QueryPerformanceCounter(&g_qpcStart);
     AcquireSRWLockExclusive(&g_logLock);

@@ -2,6 +2,7 @@
 // MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -17,7 +18,7 @@ namespace MacWin.Settings.Controls;
 /// </summary>
 public sealed class TrafficLights : StackPanel
 {
-    private readonly List<(Ellipse dot, Shape glyph, Color fill, Color stroke)> _buttons = new();
+    private readonly List<(Button button, Ellipse dot, Shape glyph, Color fill, Color stroke)> _buttons = new();
     private Window? _window;
 
     public TrafficLights()
@@ -38,12 +39,22 @@ public sealed class TrafficLights : StackPanel
         {
             _window = Window.GetWindow(this);
             if (_window is null) return;
-            _window.Activated += (_, _) => Refresh();
-            _window.Deactivated += (_, _) => Refresh();
+            _window.Activated += ActivationChanged;
+            _window.Deactivated += ActivationChanged;
+            Theme.Changed += Refresh;
             Refresh();
         };
-        Theme.Changed += Refresh;
+        Unloaded += (_, _) =>
+        {
+            if (_window is null) return;
+            _window.Activated -= ActivationChanged;
+            _window.Deactivated -= ActivationChanged;
+            Theme.Changed -= Refresh;
+            _window = null;
+        };
     }
+
+    private void ActivationChanged(object? sender, EventArgs e) => Refresh();
 
     private void Add(string fill, string stroke, Shape glyph, Action<Window> click, string tip)
     {
@@ -51,30 +62,32 @@ public sealed class TrafficLights : StackPanel
         var strokeColor = (Color)ColorConverter.ConvertFromString(stroke);
         var dot = new Ellipse { Width = 12, Height = 12, StrokeThickness = 0.5 };
         glyph.Opacity = 0;
-        var grid = new Grid { Width = 12, Height = 12, Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Arrow, ToolTip = tip };
+        var grid = new Grid { Width = 12, Height = 12 };
         grid.Children.Add(dot);
         grid.Children.Add(glyph);
-        grid.Background = Brushes.Transparent;
-        grid.MouseLeftButtonDown += (_, e) => e.Handled = true;
-        grid.MouseLeftButtonUp += (_, e) =>
+        var button = new Button { Width = 24, Height = 24, Content = grid, ToolTip = tip, Cursor = Cursors.Arrow };
+        button.SetResourceReference(StyleProperty, "WindowButton");
+        AutomationProperties.SetName(button, tip);
+        button.IsKeyboardFocusedChanged += (_, _) => Refresh();
+        button.Click += (_, e) =>
         {
             e.Handled = true;
             if (Window.GetWindow(this) is Window w) click(w);
         };
-        Children.Add(grid);
-        _buttons.Add((dot, glyph, fillColor, strokeColor));
+        Children.Add(button);
+        _buttons.Add((button, dot, glyph, fillColor, strokeColor));
     }
 
     private void Refresh()
     {
         bool active = _window?.IsActive ?? true;
         bool hover = IsMouseOver;
-        foreach (var (dot, glyph, fill, stroke) in _buttons)
+        foreach (var (button, dot, glyph, fill, stroke) in _buttons)
         {
             bool colored = active || hover;
             dot.Fill = new SolidColorBrush(colored ? fill : Theme.Color("TrafficInactive"));
             dot.Stroke = new SolidColorBrush(colored ? stroke : Theme.Color("TrafficInactive"));
-            glyph.Opacity = hover ? 1 : 0;
+            glyph.Opacity = hover || button.IsKeyboardFocused ? 1 : 0;
         }
     }
 

@@ -92,7 +92,8 @@ public enum TweakState { On, Off, Unavailable, Denied }
 public sealed record PrivacyChange(PrivacyTweak Tweak, bool TurnOff);
 
 /// <summary>What happened to one switch. Error is one of the codes in <see cref="PrivacyErrors"/>.</summary>
-public sealed record PrivacyResult(string Id, bool Ok, string? Error = null, string? Detail = null);
+public sealed record PrivacyResult(string Id, bool Ok, string? Error = null, string? Detail = null,
+                                   bool PendingInstallation = false);
 
 public static class PrivacyErrors
 {
@@ -213,10 +214,15 @@ public sealed class PrivacyBackupFile(string path)
     /// is damaged: then nothing may be changed, or its originals would be lost.</summary>
     public PrivacyBackup Load()
     {
-        if (!File.Exists(Path)) return new PrivacyBackup();
-        var backup = JsonSerializer.Deserialize<PrivacyBackup>(File.ReadAllText(Path), Options)
+        string text;
+        try { text = File.ReadAllText(Path); }
+        catch (FileNotFoundException) { return new PrivacyBackup(); }
+        catch (DirectoryNotFoundException) { return new PrivacyBackup(); }
+        var backup = JsonSerializer.Deserialize<PrivacyBackup>(text, Options)
                      ?? throw new InvalidDataException("Empty privacy backup");
-        backup.Entries = new Dictionary<string, BackupEntry>(backup.Entries ?? new(), StringComparer.Ordinal);
+        if (backup.Version != 1 || backup.Entries is null || backup.Entries.Values.Any(e => e is null))
+            throw new InvalidDataException("Invalid privacy backup");
+        backup.Entries = new Dictionary<string, BackupEntry>(backup.Entries, StringComparer.Ordinal);
         return backup;
     }
 
@@ -321,52 +327,13 @@ public sealed class PrivacyEngine(IPrivacySystem system, PrivacyBackupFile backu
 
         // 2. The changes, one switch at a time.
         var results = new List<PrivacyResult>();
-        bool backupChanged = false;
+        int originalCount = backup.Entries.Count;
         foreach (var change in changes)
         {
-            var done = new List<(PrivacyAction Action, BackupEntry Before)>();
-            try
-            {
-                foreach (var action in ActionsToChange(change))
-                {
-                    var before = Capture(action);
-                    done.Add((action, before));
-                    if (change.TurnOff) WriteOff(action);
-                    else if (backup.Entries.TryGetValue(action.BackupKey, out var original) && !IsOff(action, original))
-                    {
-                        // Back on: exactly as it was before MacWin, then the backup has done its job.
-                        Restore(action, original);
-                        backup.Entries.Remove(action.BackupKey);
-                        backupChanged = true;
-                    }
-                    else WriteOn(action);
-                }
-                if (change.Tweak.Service is string service && done.Count > 0) system.SetServiceRunning(service, !change.TurnOff);
-                var expected = change.TurnOff ? TweakState.Off : TweakState.On;
-                var now = GetState(change.Tweak);
-                // An app to put back is only offered in the Store: done once its page opened.
-                bool storeOpened = !change.TurnOff && done.Any(d => d.Action is PackageAction);
-                results.Add(now == expected || now == TweakState.Unavailable || storeOpened
-                    ? new PrivacyResult(change.Tweak.Id, true)
-                    : new PrivacyResult(change.Tweak.Id, false, PrivacyErrors.NotKept));
-            }
-            catch (Exception ex) when (IsExpected(ex))
-            {
-                // Half a switch is worse than none: what this switch already changed goes back.
-                for (int i = done.Count - 1; i >= 0; i--)
-                {
-                    try
-                    {
-                        Restore(done[i].Action, done[i].Before);
-                    }
-                    catch (Exception undo) when (IsExpected(undo))
-                    {
-                        // The backup still has the original; "Restore" can try again.
-                    }
-                }
-                results.Add(new PrivacyResult(change.Tweak.Id, false, ErrorCode(ex), ex.Message));
-            }
+            var operation = change.TurnOff ? Operation.Off : Operation.On;
+            results.Add(ChangeSwitch(change.Tweak, ActionsToChange(change), operation, backup));
         }
+        bool backupChanged = backup.Entries.Count != originalCount;
 
         if (backupChanged)
         {
@@ -403,22 +370,7 @@ public sealed class PrivacyEngine(IPrivacySystem system, PrivacyBackupFile backu
         {
             var entries = tweak.Actions.Where(a => backup.Entries.ContainsKey(a.BackupKey)).ToList();
             if (entries.Count == 0) continue;
-            string? error = null, detail = null;
-            foreach (var action in entries)
-            {
-                try
-                {
-                    Restore(action, backup.Entries[action.BackupKey]);
-                    backup.Entries.Remove(action.BackupKey);
-                }
-                catch (Exception ex) when (IsExpected(ex))
-                {
-                    error ??= ex is InvalidDataException ? PrivacyErrors.Backup : ErrorCode(ex);
-                    detail ??= ex.Message;
-                }
-            }
-            if (tweak.Service is string service && GetState(tweak) == TweakState.On) system.SetServiceRunning(service, true);
-            results.Add(new PrivacyResult(tweak.Id, error is null, error, detail));
+            results.Add(ChangeSwitch(tweak, entries, Operation.Restore, backup));
         }
         if (results.Count == 0) return results;
 
@@ -431,6 +383,81 @@ public sealed class PrivacyEngine(IPrivacySystem system, PrivacyBackupFile backu
             results.Add(new PrivacyResult("", false, PrivacyErrors.Backup, ex.Message));
         }
         return results;
+    }
+
+    private enum Operation { Off, On, Restore }
+
+    // An On switch may be a mixture of values. Verify each write against its exact
+    // target before consuming any original, even when restoring the whole catalogue.
+    private PrivacyResult ChangeSwitch(PrivacyTweak tweak, IEnumerable<PrivacyAction> actions,
+                                       Operation operation, PrivacyBackup backup)
+    {
+        var done = new List<(PrivacyAction Action, BackupEntry Before)>();
+        var restored = new List<string>();
+        bool pendingInstallation = false;
+        try
+        {
+            foreach (var action in actions)
+            {
+                if (!backup.Entries.TryGetValue(action.BackupKey, out var original))
+                    throw new InvalidDataException("Missing original for this action");
+                bool restore = operation == Operation.Restore || (operation == Operation.On && !IsOff(action, original));
+                done.Add((action, Capture(action)));
+                if (restore) Restore(action, original);
+                else if (operation == Operation.Off) WriteOff(action);
+                else WriteOn(action);
+
+                if (action is PackageAction package && operation != Operation.Off &&
+                    original.Enabled == true && system.IsPackageInstalled(package.Family) == false)
+                {
+                    // Opening a Store page does not install a package. Keep its original until it returns.
+                    pendingInstallation = true;
+                    continue;
+                }
+                bool kept = action switch
+                {
+                    RegistryAction reg => system.ReadValue(reg.Hive, reg.Key, reg.Name) ==
+                        (restore ? original.ToValue() : operation == Operation.Off ? reg.Off : reg.On),
+                    TaskAction task => system.IsTaskEnabled(task.Path) ==
+                        (restore ? original.Enabled : operation == Operation.On),
+                    PackageAction app => system.IsPackageInstalled(app.Family) ==
+                        (restore ? original.Enabled : operation == Operation.On),
+                    _ => false,
+                };
+                if (!kept)
+                {
+                    RollBack(done);
+                    return new PrivacyResult(tweak.Id, false, PrivacyErrors.NotKept);
+                }
+                if (restore) restored.Add(action.BackupKey);
+            }
+            if (tweak.Service is string service && done.Count > 0)
+            {
+                if (operation != Operation.Restore || GetState(tweak) == TweakState.On)
+                    system.SetServiceRunning(service, operation != Operation.Off);
+            }
+            foreach (var key in restored) backup.Entries.Remove(key);
+            return new PrivacyResult(tweak.Id, true, PendingInstallation: pendingInstallation);
+        }
+        catch (Exception ex) when (IsExpected(ex))
+        {
+            RollBack(done);
+            return new PrivacyResult(tweak.Id, false, ex is InvalidDataException ? PrivacyErrors.Backup : ErrorCode(ex),
+                                     ex.Message);
+        }
+    }
+
+    private void RollBack(List<(PrivacyAction Action, BackupEntry Before)> done)
+    {
+        for (int i = done.Count - 1; i >= 0; i--)
+        {
+            if (done[i].Action is PackageAction) continue;
+            try { Restore(done[i].Action, done[i].Before); }
+            catch (Exception undo) when (IsExpected(undo))
+            {
+                // A failed rollback still leaves every original on disk for a later retry.
+            }
+        }
     }
 
     // What has to change for the switch to reach its new state: the actions that exist on

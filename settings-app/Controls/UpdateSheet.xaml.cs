@@ -218,6 +218,6 @@ public partial class UpdateSheet : UserControl
 
     private void Later_Click(object sender, RoutedEventArgs e) => Close(false);
 
-    private void ReleasePage_Click(object sender, MouseButtonEventArgs e) =>
+    private void ReleasePage_Click(object sender, RoutedEventArgs e) =>
         HostControl.OpenUrl(_update?.NotesUrl ?? Project.ReleasesUrl);
 }

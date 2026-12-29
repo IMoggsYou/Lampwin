@@ -236,9 +236,8 @@ float ShatterRand(uint item, uint salt)
     return (ShatterHash(item * 0x9E3779B1u + salt * 0x85EBCA77u + (uint)gIcon.z) & 0xFFFFFFu) / 16777216.0;
 }
 
-// A corner of the crack grid in window uv. Inner points are jittered (by less than half a
-// cell, so cells never fold over); points on the outline only slide along it, which keeps
-// the window's edges straight.
+// Grid points stay in their own half-cell. A quad may be concave, but opposite
+// edges cannot intersect. At least one diagonal must therefore be internal.
 float2 ShatterPoint(uint2 p, uint2 n)
 {
     uint id = p.y * (n.x + 1) + p.x;
@@ -246,6 +245,12 @@ float2 ShatterPoint(uint2 p, uint2 n)
     if (p.x == 0 || p.x == n.x) j.x = 0.0;
     if (p.y == 0 || p.y == n.y) j.y = 0.0;
     return (float2(p) + j * 0.72) / float2(n);
+}
+
+float SignedArea(float2 a, float2 b, float2 c)
+{
+    float2 u = b - a, v = c - a;
+    return u.x * v.y - u.y * v.x;
 }
 
 struct ShardVSOut
@@ -273,11 +278,13 @@ ShardVSOut ShatterVS(uint id : SV_VertexID)
     uint2 c = uint2(cell % n.x, cell / n.x);
     // The cell's corners: 0 top left, 1 top right, 2 bottom left, 3 bottom right; the
     // diagonal that splits it goes either way.
-    bool flip = ShatterRand(cell, 3) > 0.5;
-    uint3 k = (tri % 2 == 0) ? (flip ? uint3(0, 1, 3) : uint3(0, 1, 2))
-                             : (flip ? uint3(0, 3, 2) : uint3(1, 3, 2));
     float2 q[4] = {ShatterPoint(c, n), ShatterPoint(c + uint2(1, 0), n), ShatterPoint(c + uint2(0, 1), n),
                    ShatterPoint(c + uint2(1, 1), n)};
+    float mainArea = min(SignedArea(q[0], q[1], q[3]), SignedArea(q[0], q[3], q[2]));
+    float otherArea = min(SignedArea(q[0], q[1], q[2]), SignedArea(q[1], q[3], q[2]));
+    bool flip = otherArea <= 0.0 || (mainArea > 0.0 && ShatterRand(cell, 3) > 0.5);
+    uint3 k = (tri % 2 == 0) ? (flip ? uint3(0, 1, 3) : uint3(0, 1, 2))
+                             : (flip ? uint3(0, 3, 2) : uint3(1, 3, 2));
     float2 a = q[k.x], b = q[k.y], d = q[k.z];
     float2 uv = corner == 0 ? a : (corner == 1 ? b : d);
     float2 centre = (a + b + d) / 3.0;
@@ -398,9 +405,7 @@ float4 FullscreenVS(uint id : SV_VertexID) : SV_Position
 float4 PrepPS(float4 pos : SV_Position) : SV_Target
 {
     float4 c = gRaw.Load(int3(int2(pos.xy) + gPrep.xy, 0));
-    // The mod's fallback: when most of the window came back fully transparent the
-    // alpha is not describing real translucency (GDI apps, Mica on secondary
-    // monitors), so those pixels are made opaque instead of becoming a hole.
+    // Only ordinary BGRX captures with no alpha channel need this repair.
     if (gPrep.z != 0 && c.a == 0.0) c.a = 1.0;
     // Keep the premultiplied invariant: PrintWindow leaves stray colour under alpha 0.
     c.rgb = min(c.rgb, c.aaa);
