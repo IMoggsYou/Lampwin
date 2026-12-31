@@ -13,6 +13,13 @@
 // the main thread; between its show and hide animations it costs nothing.
 class Overview {
 public:
+    static constexpr int TabTarget(int count, int current, bool reverse) {
+        if (count <= 0) return -1;
+        if (current < 0 || current >= count) return reverse ? count - 1 : 0;
+        if (reverse) return current == 0 ? count - 1 : current - 1;
+        return current + 1 == count ? 0 : current + 1;
+    }
+
     void Init(HINSTANCE hInst);
     // Shows the overview on the screen the pointer is on, or hides it when it is open.
     // `animate`: false while Windows' animation effects (or the energy saver) say so.

@@ -38,13 +38,13 @@ FFmpeg on PATH.
 
 ```powershell
 gh run download <run-id> --repo IMoggsYou/Lampwin --name snapshots --dir build/gallery-source
-./tools/check-snapshots.ps1 -Output build/gallery-source -VerifyOnly -ScaleMatrix -Media
+./tools/check-snapshots.ps1 -Output build/gallery-source -VerifyOnly -Review -ScaleMatrix -Media
 python tools/media/compose.py build/gallery-source
 python tools/ci/check-docs.py
 ```
 
 To collect the same inputs on a clean Windows test desktop after building,
-run `./tools/check-snapshots.ps1 -ScaleMatrix -Media -Output build/gallery-source`
+run `./tools/check-snapshots.ps1 -Review -ScaleMatrix -Media -Output build/gallery-source`
 instead of downloading them. Never use a personal profile for published images.
 The shell wrapper `tools/media/make-gif.ps1 -Snapshots build/gallery-source`
 also regenerates the entire set so the GIF stays in sync.
@@ -62,7 +62,35 @@ active copy under repository settings.
 | --- | --- | --- |
 | `x64` | `build\x64` | The real build |
 | `x86` | `build\x86` → `build\x64\bin` | 32-bit DLL and helper (the installer target runs it) |
-| `x64-dev` | `build\x64-dev` | Test build with its own object names and `host-dev.log`, can run next to an installed MacWin |
+| `x64-dev` | `build\x64-dev` | Dev host, settings, 64-bit DLL and tests |
+| `x86-dev` | `build\x86-dev` → `build\x64-dev\bin` | Matching 32-bit Dev DLL and helper |
+
+### Switch between Dev and Release
+
+Build both architectures of the same channel. Start the development build without
+administrator rights. The following commands build and test it without starting it.
+
+```powershell
+cmake --preset x64-dev
+cmake --build --preset x64-dev
+cmake --preset x86-dev
+cmake --build --preset x86-dev
+ctest --test-dir build/x64-dev --output-on-failure
+./tools/dev-shortcuts.ps1
+```
+
+The last command makes two shortcuts inside `build/x64-dev`. **Lampwin Dev**
+starts the local engine and opens its settings. **Lampwin Release** returns to
+the copy installed in `%ProgramFiles%\MacWin`, including releases older than the
+handoff support. Use this shortcut for older versions because their original
+launchers cannot ask Dev to exit. Nothing is installed by these commands.
+
+With two updated builds, opening the other host or its settings manually
+requests a clean shutdown of the active engine. An unconfirmed shutdown
+does not start a second engine. A scheduled start or a new `--background`
+Run entry leaves the current engine alone. The shared profile stays in
+`%APPDATA%\MacWin`. Dev has its own `host-dev.log`, `settings-dev.log` and
+`update-dev.json`. Automatic installation of public releases is reserved for Release.
 
 ## The version
 
@@ -146,7 +174,7 @@ It checks ordered identities, visibility and the absence of animation windows.
 A missing desktop or DWM is reported as a skip. For a full host run, use the
 trace checker below to detect unexpected lifecycle requests or highlights.
 
-Manual Build runs on GitHub use the additional -Media option to render the
+Build runs check both panel sizes with -Review. Manual runs use the additional -Media option to render the
 full genie preview and language sheet inputs alongside the test snapshots.
 They also start 30 fresh processes per architecture.
 Each opens two consecutive test windows on the same thread. A 64-bit observer
@@ -189,6 +217,16 @@ With `-ScaleMatrix`, each of the 11 settings pages is also drawn in the light
 and dark runs at 100%, 125%, 150%, 175% and 200% raster density. These images
 come from the WPF visual tree. Check real layout reflow and monitor changes
 separately on a per-monitor DPI desktop.
+
+Use `-SettingsOnly -ScaleMatrix -Review` on a fresh output directory to include
+compact pages, draft and undo scenarios, search, an icon set comparison and
+all four genie samples. Each review writes row layout checks to `layout.txt`.
+The `-Media` run includes the English dark review for the app icons image.
+Run `./tools/check-snapshots.ps1 -PreviewOnly -Output build/preview-loops`
+to record the five WPF styles without starting the desktop engine. This checks
+both directions of each minimize loop and the two closing effects. Add
+`-VerifyOnly` to validate an existing set. These are deterministic samples,
+not desktop frame timing measurements.
 
 - In a traced run, each finished effect also logs a `trace=pacing` record. The
   interval percentiles use successive successful Present returns for that effect.

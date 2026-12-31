@@ -16,6 +16,12 @@ namespace MacWin.Settings.Pages;
 /// <summary>A program in a row's list: none, one on this PC, or "Other program…".</summary>
 public sealed record ProgramOption(string? Exe, string Label, bool IsOther = false);
 
+internal sealed record IconReviewItem(string Name, string Before, string After, ImageSource? PreviousImage, ImageSource? NextImage)
+{
+    public string Description => $"{Name}    {Before} → {After}";
+    public override string ToString() => Description;
+}
+
 /// <summary>One library icon and the program it is given to.</summary>
 public sealed class IconRow : INotifyPropertyChanged
 {
@@ -78,6 +84,8 @@ public partial class AppIconsPage : UserControl
     private SettingsModel? _model;
     private List<KnownProgram> _programs = [];
     private bool _busy;
+    private TaskCompletionSource<bool>? _review;
+    private int _previewGeneration;
 
     public AppIconsPage()
     {
@@ -86,6 +94,8 @@ public partial class AppIconsPage : UserControl
         Loaded += async (_, _) => await OnLoadedAsync();
         Unloaded += (_, _) =>
         {
+            _review?.TrySetResult(false);
+            _previewGeneration++;
             if (_model is not null) _model.PropertyChanged -= Model_PropertyChanged;
             AppIconActions.Changed -= OnActionsChanged;
             _model = null;
@@ -94,6 +104,11 @@ public partial class AppIconsPage : UserControl
 
     private async Task OnLoadedAsync()
     {
+        if (App.Snapshot)
+        {
+            EmptyText.Visibility = Visibility.Visible;
+            return;
+        }
         _model = DataContext as SettingsModel;
         if (_model is null) return;
         _model.PropertyChanged += Model_PropertyChanged;
@@ -104,9 +119,13 @@ public partial class AppIconsPage : UserControl
             _programs = await AppIconActions.ProgramsAsync();
             Rebuild();
             // An update of a program may have put back its shortcuts with the old icon.
-            var choices = _model?.AppIcons == true && !App.Snapshot ? _model.AppIconChoices.ToList() : [];
-            if (choices.Count > 0 && await AppIconActions.Sta(() => ApplyShortcuts(choices)) > 0)
-                TaskbarBar.Visibility = Visibility.Visible;
+            await AppIconActions.Exclusive(async () =>
+            {
+                var choices = _model?.AppIcons == true ? _model.AppIconChoices.ToList() : [];
+                if (choices.Count > 0 && await AppIconActions.Sta(() => ApplyShortcuts(choices)) > 0)
+                    TaskbarBar.Visibility = Visibility.Visible;
+                return true;
+            });
         }
         catch (Exception ex)
         {
@@ -167,14 +186,18 @@ public partial class AppIconsPage : UserControl
             _rows.Add(row);
         }
         EmptyText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _ = LoadPreviewsAsync(_rows.Where(r => r.Preview is null).ToList());
+        _ = LoadPreviewsAsync(_rows.Where(r => r.Preview is null).ToList(), ++_previewGeneration);
     }
 
-    private static async Task LoadPreviewsAsync(List<IconRow> rows)
+    private async Task LoadPreviewsAsync(List<IconRow> rows, int generation)
     {
-        if (rows.Count == 0) return;
-        var images = await AppIconActions.Sta(() => rows.Select(r => LoadPreview(r.Icon.PreviewPath)).ToList());
-        for (int i = 0; i < rows.Count; i++) rows[i].Preview = images[i];
+        // Display the visible rows before decoding the rest of a large library.
+        foreach (var group in rows.Chunk(24))
+        {
+            var images = await AppIconActions.Sta(() => group.Select(r => LoadPreview(r.Icon.PreviewPath)).ToArray());
+            if (generation != _previewGeneration) return;
+            for (int i = 0; i < group.Length; i++) group[i].Preview = images[i];
+        }
     }
 
     private static string Label(KnownProgram p) =>
@@ -196,7 +219,8 @@ public partial class AppIconsPage : UserControl
             image.Freeze();
             return image;
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or UriFormatException or FileFormatException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or UriFormatException
+                                        or FileFormatException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
             return null;
         }
@@ -222,36 +246,23 @@ public partial class AppIconsPage : UserControl
             }
             row.Show(chosen);
         }
-        try
+        await Work(async model =>
         {
-            await AppIconActions.GiveAsync(_model, row.Icon, chosen?.Exe);
-        }
-        catch (Exception ex)
-        {
-            App.Report(ex);
-            Rebuild();
-            return;
-        }
-        // The program had another icon before: that row is free now.
-        foreach (var other in _rows.Where(r => r != row && chosen?.Exe is not null && r.Selected?.Exe == chosen.Exe))
-            other.Show(other.Options[0]);
-        if (_model.AppIcons) TaskbarBar.Visibility = Visibility.Visible;
+            await AppIconActions.GiveAsync(model, row.Icon, chosen?.Exe);
+            return true;
+        });
     }
 
     private async void Remove_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not IconRow row || _model is null) return;
-        try
+        if ((sender as FrameworkElement)?.DataContext is not IconRow row) return;
+        await Work(async model =>
         {
-            await AppIconActions.GiveAsync(_model, row.Icon, null);
+            bool assigned = row.Selected?.Exe is not null;
+            await AppIconActions.GiveAsync(model, row.Icon, null);
             AppIconStore.Delete(row.Icon);
-        }
-        catch (Exception ex)
-        {
-            App.Report(ex);
-        }
-        _rows.Remove(row);
-        EmptyText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            return assigned;
+        });
     }
 
     // ---- import ------------------------------------------------------------------------
@@ -325,7 +336,11 @@ public partial class AppIconsPage : UserControl
         var (added, failed) = await AppIconActions.ImportAsync(files, progress);
         int given = await AppIconActions.AutoGiveAsync(model, added);
         string done = Loc.F("settings.icons.import.done", added.Count, given);
-        if (failed.Count > 0) done += " " + Loc.F("settings.icons.import.failed", string.Join(", ", failed.Take(10)));
+        if (failed.Count > 0) done += " " + Loc.F("settings.icons.import.failed", failed.Count);
+        Skipped.ItemsSource = failed.Select(f => Path.GetFileName(f.File) + "  ·  " +
+            Loc.T("settings.icons.skip." + f.Reason)).ToArray();
+        Skipped.Visibility = failed.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _rows.Clear(); // An existing name can now have different pixels.
         ImportRow.Description = done;
         return given > 0;
     });
@@ -338,6 +353,7 @@ public partial class AppIconsPage : UserControl
         var model = _model;
         _busy = true;
         Button[] buttons = [ImportFilesButton, ImportFolderButton, SaveSetButton, LoadSetButton, MatchButton, WindowsButton, RemoveAllButton];
+        Rows.IsEnabled = EnableIcons.IsEnabled = false;
         foreach (var b in buttons) b.IsEnabled = false;
         try
         {
@@ -350,6 +366,7 @@ public partial class AppIconsPage : UserControl
         finally
         {
             _busy = false;
+            Rows.IsEnabled = EnableIcons.IsEnabled = true;
             foreach (var b in buttons) b.IsEnabled = true;
             Rebuild();
         }
@@ -382,25 +399,107 @@ public partial class AppIconsPage : UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) == true) await LoadSetAsync(dialog.FileName);
     }
 
+    private static Dictionary<string, ImageSource?> ReadPreviews(IEnumerable<string> names, string folder) =>
+        names.Where(id => id.Length > 0 && id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+             .Distinct(StringComparer.OrdinalIgnoreCase)
+             .ToDictionary(id => id, id => LoadPreview(Path.Combine(folder, id + ".png")), StringComparer.OrdinalIgnoreCase);
+
+    internal void PresentChanges(IReadOnlyList<IconChange> changes, string[] replaced,
+        Dictionary<string, ImageSource?> previous, Dictionary<string, ImageSource?> next)
+    {
+        string fallback = Loc.T("settings.animations.effect.windows");
+        ChangeSummary.Text = Loc.F("settings.icons.sets.summary", changes.Count, replaced.Length);
+        IconReviewItem Row(string name, string? before, string? after) => new(name, before ?? fallback, after ?? fallback,
+            previous.GetValueOrDefault(before ?? ""), next.GetValueOrDefault(after ?? ""));
+        Changes.ItemsSource = changes.Select(c => Row(c.Program, c.Before, c.After))
+            .Concat(replaced.Select(id => Row(Loc.F("settings.icons.sets.replace", id), id, id))).ToArray();
+        SetReview.Visibility = Visibility.Visible;
+        SetReview.BringIntoView();
+        if (!App.Snapshot) CancelSet.Focus();
+    }
+
+    private void ApplyReview_Click(object sender, RoutedEventArgs e) => _review?.TrySetResult(true);
+    private void CancelReview_Click(object sender, RoutedEventArgs e) => _review?.TrySetResult(false);
+
+    private void Review_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Escape) return;
+        _review?.TrySetResult(false);
+        e.Handled = true;
+    }
+
     private async Task LoadSetAsync(string path)
     {
+        if (App.Snapshot || Window.GetWindow(this) is not MainWindow owner) return;
         await Work(async model =>
         {
+            var previous = model.AppIconChoices.ToArray();
+            bool enabled = model.AppIcons;
+            bool preparing = true;
+            bool applying = false;
+            string description = Loc.T("settings.icons.sets.description");
             var progress = new Progress<(int Done, int Total)>(p =>
-                SetsRow.Description = Loc.F("settings.icons.import.busy", p.Done, p.Total));
+            {
+                if (preparing) SetsRow.Description = Loc.F("settings.icons.import.busy", p.Done, p.Total);
+            });
             try
             {
-                int given = await AppIconActions.LoadSetAsync(model, path, progress);
-                SetsRow.Description = Loc.F("settings.icons.sets.loaded", given);
+                var old = previous.ToDictionary(c => c.Program, c => c.IconId, StringComparer.OrdinalIgnoreCase);
+                using var plan = await AppIconActions.Sta(() =>
+                    IconSetPlan.Prepare(path, old, AppIconStore.LibraryDir, progress));
+                preparing = false;
+                if (!IsLoaded || _model != model) return false;
+                _review = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                SetsRow.Description = Path.GetFileName(path);
+                var previews = await AppIconActions.Sta(() => (
+                    Before: ReadPreviews(old.Values.Concat(plan.Replaced), AppIconStore.LibraryDir),
+                    After: ReadPreviews(plan.Apps.Values.Concat(plan.Replaced), plan.PreviewFolder)));
+                if (_model != model || !IsLoaded) return false;
+                PresentChanges(plan.Changes, plan.Replaced, previews.Before, previews.After);
+                if (!await _review.Task || !IsLoaded || _model != model)
+                {
+                    SetsRow.Description = description;
+                    return false;
+                }
+                SetReview.Visibility = Visibility.Collapsed;
+                bool Current() => enabled == model.AppIcons && previous.SequenceEqual(model.AppIconChoices);
+                if (!Current() || !owner.Store.Flush() || !Current())
+                {
+                    SetsRow.Description = Loc.T("settings.icons.sets.aborted");
+                    return false;
+                }
+                applying = owner.WritingIconSet = true;
+                SetsRow.Description = Loc.T("settings.general.status.busy");
+                await AppIconActions.Sta(() =>
+                {
+                    AppIconStore.ApplySet(plan, enabled, () => Dispatcher.Invoke(() =>
+                        Current() && owner.Store.TrySaveIcons(plan.Apps)));
+                    return true;
+                });
+                _rows.Clear();
+                SetsRow.Description = Loc.F("settings.icons.sets.loaded", plan.Apps.Count);
+                return true;
             }
             catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException
-                                           or UnauthorizedAccessException)
+                                        or UnauthorizedAccessException or NotSupportedException or ArgumentException
+                                        or FileFormatException or InvalidOperationException or OverflowException
+                                        or System.Runtime.InteropServices.COMException)
             {
-                SetsRow.Description = Loc.T("settings.icons.sets.invalid");
+                App.Log($"Icons: {ex}");
+                SetsRow.Description = Loc.T(ex is IconRecoveryException ? "settings.icons.sets.recovery" :
+                    applying ? "settings.icons.sets.aborted" : "settings.icons.sets.invalid");
                 return false;
             }
-            return true;
+            finally
+            {
+                if (applying) owner.WritingIconSet = false;
+                preparing = false;
+                SetReview.Visibility = Visibility.Collapsed;
+                Changes.ItemsSource = null;
+                _review = null;
+            }
         });
+        if (IsLoaded && Window.GetWindow(this)?.IsActive == true) LoadSetButton.Focus();
     }
 
     private async void Match_Click(object sender, RoutedEventArgs e) => await Work(async model =>
@@ -437,6 +536,10 @@ public partial class AppIconsPage : UserControl
 
     private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
+        if (App.Snapshot || MessageBox.Show(Window.GetWindow(this), Loc.T("settings.shell.confirmRestart"), Project.Name,
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No,
+                Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None)
+            != MessageBoxResult.Yes) return;
         var button = (Button)sender;
         button.IsEnabled = false;
         try

@@ -21,7 +21,7 @@ public sealed class SettingsStore
     public static string FilePath { get; } = Path.Combine(Folder, "settings.json");
 
     private bool _hasFile;
-    private readonly DispatcherTimer _saveTimer;
+    private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly FileSystemWatcher? _watcher;
     private JsonObject _root = new();
     private bool _loading;
@@ -35,9 +35,11 @@ public sealed class SettingsStore
     /// <summary>MacWin made a new settings file (a new install): the welcome sheet shows once.</summary>
     public bool WelcomePending { get; private set; }
 
+    // A first-run draft has no file watcher or subscriptions to automatic saves.
+    private SettingsStore(JsonObject draft) => LoadDocument(draft);
+
     public SettingsStore()
     {
-        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _saveTimer.Tick += (_, _) =>
         {
             _saveTimer.Stop();
@@ -52,6 +54,7 @@ public sealed class SettingsStore
             _saveTimer.Start();
         };
 
+        if (App.Snapshot) return;
         Directory.CreateDirectory(Folder);
         try
         {
@@ -87,7 +90,11 @@ public sealed class SettingsStore
         });
     }
 
-    public void Load() => LoadDocument(ReadRoot());
+    public void Load()
+    {
+        if (!App.Snapshot) LoadDocument(ReadRoot());
+        else LoadDocument(new JsonObject { ["noInject"] = new JsonArray() });
+    }
 
     private void LoadDocument(JsonObject current)
     {
@@ -187,13 +194,20 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>The welcome sheet was answered: it doesn't show again.</summary>
-    public void FinishWelcome()
+    // Keep the live model and the welcome flag intact until the whole profile is
+    // on disk. A failed attempt can be retried with another choice, including Keep.
+    internal JsonObject StageWelcome(Action<SettingsModel> apply)
     {
-        WelcomePending = false;
-        _dirty = true;
+        var draft = new SettingsStore(BuildDocument()) { WelcomePending = false };
+        apply(draft.Model);
+        return draft.BuildDocument();
+    }
+
+    internal bool TryFinishWelcome(Action<SettingsModel> apply)
+    {
+        if (!Save(immediate: true, staged: StageWelcome(apply))) return false;
         _saveTimer.Stop();
-        Save();
+        return true;
     }
 
     /// <summary>Flush returns false if the current edit is still in memory only.</summary>
@@ -203,21 +217,38 @@ public sealed class SettingsStore
         return !_dirty || Save(immediate: true);
     }
 
-    private bool Save(bool immediate = false)
+    internal bool TrySaveIcons(IReadOnlyDictionary<string, string> assignments)
     {
-        if (App.Snapshot) return true;
+        var staged = BuildDocument();
+        var apps = new JsonObject();
+        foreach (var (program, id) in assignments) apps[program] = id;
+        staged["appIcons"]!["apps"] = apps;
+        if (!Save(immediate: true, staged: staged, checkIcons: true)) return false;
+        _saveTimer.Stop();
+        return true;
+    }
+
+    private bool Save(bool immediate = false, JsonObject? staged = null, bool checkIcons = false)
+    {
+        if (App.Snapshot)
+        {
+            if (staged is not null) LoadDocument(staged);
+            return true;
+        }
         try
         {
             using var guard = SettingsDocument.Lock(FilePath);
             var disk = ReadRoot();
-            var edited = BuildDocument();
+            if (checkIcons && !JsonNode.DeepEquals(_root["appIcons"], disk["appIcons"]))
+                throw new SettingsConflictException("appIcons");
+            var edited = staged ?? BuildDocument();
             bool remote = !JsonNode.DeepEquals(_root, disk);
             var result = _hasFile ? SettingsDocument.Merge(_baseline, edited, _root, disk) : edited;
             SettingsDocument.Write(FilePath, result, !_hasFile);
             _hasFile = true;
             _dirty = false;
             _retries = 0;
-            if (remote) LoadDocument(result);
+            if (remote || staged is not null) LoadDocument(result);
             else
             {
                 _root = result;
@@ -321,6 +352,14 @@ public sealed class SettingsStore
     {
         // An offline copy must include even the changes that could not be saved.
         return SettingsTransfer.Export(Flush() ? ReadRoot() : BuildDocument(), Project.Version);
+    }
+
+    public string[]? PreviewImport(string text)
+    {
+        if (!Flush()) throw new IOException(Loc.T("settings.error.unsaved"));
+        var current = ReadRoot();
+        var next = SettingsTransfer.Import(current, text);
+        return next is null ? null : SettingsTransfer.ChangedPages(current, next);
     }
 
     public bool Import(string text)

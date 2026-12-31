@@ -48,13 +48,47 @@ public partial class PrivacyPage : UserControl
     {
         _set = set;
         InitializeComponent();
+        ((Panel)BottomBar.Parent).Children.Remove(BottomBar);
         Footnote.Text = Text("footnote");
         BuildRows();
+        if (App.Snapshot)
+        {
+            foreach (var row in _rows) row.State = TweakState.On;
+            _read = true;
+            UpdateUi();
+            return;
+        }
         UpdateUi();
         Loaded += async (_, _) =>
         {
             if (_work is null) await RefreshAsync();
         };
+    }
+
+    internal FrameworkElement Actions => BottomBar;
+    internal bool HasPending => _rows.Any(r => r.Desired.HasValue);
+    internal bool Applying => _work is not null && _work != "reading";
+
+    // Keep the live rows, pending choices and in-flight operations across a language change.
+    internal void RefreshLanguage()
+    {
+        SummaryRow.Title = BottomRow.Title = Text("summary.title");
+        RestoreRow.Title = Text("restore.title");
+        RestoreButton.Content = Text("restore.button");
+        ExplorerButton.Content = Text("restartExplorer");
+        BottomApplyButton.Content = Text("apply");
+        BottomDiscardButton.Content = Text("discard");
+        Footnote.Text = Text("footnote");
+        foreach (var group in Groups.Children.OfType<TextBlock>())
+            group.Text = Text($"group.{group.Tag}");
+        foreach (var row in _rows)
+        {
+            row.Setting.Title = Loc.T(row.Tweak.TitleKey);
+            AutomationProperties.SetName(row.Toggle, row.Setting.Title);
+            row.Pending.Text = Text("pending");
+        }
+        _message = null;
+        UpdateUi();
     }
 
     // Why a switch can't be used: what it is for isn't on this PC (a Copilot+ PC's AI, a lock
@@ -72,7 +106,7 @@ public partial class PrivacyPage : UserControl
     {
         foreach (string group in _set.Groups)
         {
-            var header = new TextBlock { Text = Text($"group.{group}") };
+            var header = new TextBlock { Tag = group, Text = Text($"group.{group}") };
             header.SetResourceReference(StyleProperty, "Text.GroupHeader");
             var list = new StackPanel();
             foreach (var tweak in _set.All.Where(t => t.Group == group))
@@ -123,7 +157,7 @@ public partial class PrivacyPage : UserControl
     // position unless the PC already matches it.
     private async Task RefreshAsync()
     {
-        _work ??= Loc.T("settings.privacy.status.reading");
+        _work ??= "reading";
         UpdateUi();
         try
         {
@@ -131,7 +165,7 @@ public partial class PrivacyPage : UserControl
             foreach (var row in _rows)
             {
                 row.State = states.GetValueOrDefault(row.Tweak.Id, TweakState.Unavailable);
-                if (!Usable(row) || row.Desired == row.IsOn(_set)) row.Desired = null;
+                if (Usable(row) && row.Desired == row.IsOn(_set)) row.Desired = null;
             }
             _hasBackup = hasBackup;
             _read = true;
@@ -160,18 +194,19 @@ public partial class PrivacyPage : UserControl
         }
 
         int pending = _rows.Count(r => r.Desired is not null);
-        SummaryRow.Description = _work ?? (pending > 0 ? Loc.F("settings.privacy.status.pending", pending)
-                                                       : _message ?? Text("status.ready"));
-        var waiting = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ApplyButton.Visibility = DiscardButton.Visibility = BottomBar.Visibility = waiting;
-        BottomRow.Description = SummaryRow.Description;
-        ApplyButton.IsEnabled = DiscardButton.IsEnabled = BottomApplyButton.IsEnabled = BottomDiscardButton.IsEnabled = !busy;
+        string? progress = _work is null ? null : Text("status." + _work);
+        SummaryRow.Description = progress ?? _message ?? Text("status.ready");
+        BottomBar.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BottomRow.Description = progress ?? Loc.F("settings.privacy.status.pending", pending) +
+            (_message is null ? "" : Environment.NewLine + _message);
+        BottomDiscardButton.IsEnabled = !busy;
+        BottomApplyButton.IsEnabled = !busy && _rows.All(r => r.Desired is null || Usable(r));
 
         ExplorerButton.Visibility = _explorerPending && pending == 0 ? Visibility.Visible : Visibility.Collapsed;
         ExplorerButton.IsEnabled = !busy;
 
         RestoreRow.Description = Text(_hasBackup ? "restore.description" : "restore.none");
-        RestoreButton.IsEnabled = _hasBackup && !busy;
+        RestoreButton.IsEnabled = _hasBackup && !busy && pending == 0;
     }
 
     private void Discard_Click(object sender, RoutedEventArgs e)
@@ -185,8 +220,8 @@ public partial class PrivacyPage : UserControl
         // "Off" in the catalogues is the change: on the Tweaks page that is a switch turned on.
         var changes = _rows.Where(r => r.Desired is not null)
                            .Select(r => new PrivacyChange(r.Tweak, TurnOff: r.Desired == _set.OnMeansChanged)).ToList();
-        if (changes.Count == 0 || _work is not null) return;
-        _work = Loc.T("settings.privacy.status.applying");
+        if (App.Snapshot || changes.Count == 0 || _work is not null || !BottomApplyButton.IsEnabled) return;
+        _work = "applying";
         UpdateUi();
         IReadOnlyList<PrivacyResult> results = [];
         try
@@ -197,11 +232,9 @@ public partial class PrivacyPage : UserControl
         {
             App.Report(ex);
         }
-        // A declined prompt changed nothing: the switches stay turned, to try again.
-        if (!results.Any(r => r.Error == PrivacyErrors.Cancelled))
-        {
-            foreach (var row in _rows) row.Desired = null;
-        }
+        // A mixed result must leave the failed requests available for retry.
+        foreach (var row in _rows)
+            if (results.Any(r => r.Id == row.Tweak.Id && r.Ok)) row.Desired = null;
         _message = Summary(results, "status.applied");
         if (results.Any(r => r.Ok && _set.Find(r.Id)?.Explorer == true))
         {
@@ -215,8 +248,8 @@ public partial class PrivacyPage : UserControl
 
     private async void RestartExplorer_Click(object sender, RoutedEventArgs e)
     {
-        if (_work is not null) return;
-        _work = Loc.T("settings.privacy.status.restartingExplorer");
+        if (App.Snapshot || _work is not null || !Ask(Loc.T("settings.shell.confirmRestart"))) return;
+        _work = "restartingExplorer";
         UpdateUi();
         try
         {
@@ -235,9 +268,8 @@ public partial class PrivacyPage : UserControl
 
     private async void Restore_Click(object sender, RoutedEventArgs e)
     {
-        if (_work is not null || !Ask(Text("restore.confirm"))) return;
-        foreach (var row in _rows) row.Desired = null;
-        _work = Loc.T("settings.privacy.status.restoring");
+        if (App.Snapshot || _work is not null || HasPending || !Ask(Text("restore.confirm"))) return;
+        _work = "restoring";
         UpdateUi();
         IReadOnlyList<PrivacyResult> results = [];
         try
@@ -255,7 +287,7 @@ public partial class PrivacyPage : UserControl
     // One sentence for the summary row: done, or what went wrong (the details are logged).
     private string? Summary(IReadOnlyList<PrivacyResult> results, string doneKey)
     {
-        if (results.Count == 0) return null;
+        if (results.Count == 0) return Loc.T("settings.general.operationFailed");
         if (results.All(r => r.Ok) && results.Any(r => r.PendingInstallation))
             return Loc.T("settings.privacy.status.storePending");
         if (results.All(r => r.Ok)) return Text(doneKey);

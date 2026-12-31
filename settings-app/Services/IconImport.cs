@@ -44,8 +44,10 @@ internal static class IconImport
     {
         BitmapSource square = Square(Trim(Shrink(Load(source))));
         var images = Sizes.Select(s => Png(Scale(square, s))).ToList();
-        WriteIco(icoPath, images);
-        WriteAtomically(pngPath, images[^1]);
+        using var pair = new IconFileBatch();
+        pair.Replace(icoPath, tmp => WriteIco(tmp, images));
+        pair.Replace(pngPath, tmp => File.WriteAllBytes(tmp, images[^1]));
+        pair.Commit();
     }
 
     // A temporary file of its own, then moved into place: a half-written file is never
@@ -53,8 +55,12 @@ internal static class IconImport
     private static void WriteAtomically(string path, byte[] data)
     {
         string tmp = $"{path}.{Guid.NewGuid():N}.tmp";
-        File.WriteAllBytes(tmp, data);
-        File.Move(tmp, path, overwrite: true);
+        try
+        {
+            File.WriteAllBytes(tmp, data);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally { File.Delete(tmp); }
     }
 
     /// <summary>The largest image in the file.</summary>

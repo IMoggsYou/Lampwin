@@ -70,14 +70,22 @@
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.desktop.wallpaper.day}" Description="{Binding DayWallpaperName}"
                               IsEnabled="{Binding WallpaperSchedule}">
-                    <Button Style="{StaticResource MacButton}" Content="{l:Tr settings.desktop.wallpaper.choose}"
-                            Click="ChooseDay_Click"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Image x:Name="DayPreview" Height="42" Width="72" Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed" Margin="0,0,10,0"/>
+                        <Button Style="{StaticResource MacButton}" Content="{l:Tr settings.desktop.wallpaper.choose}"
+                                Click="ChooseDay_Click"/>
+                    </StackPanel>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.desktop.wallpaper.night}" Description="{Binding NightWallpaperName}"
                               IsEnabled="{Binding WallpaperSchedule}">
-                    <Button Style="{StaticResource MacButton}" Content="{l:Tr settings.desktop.wallpaper.choose}"
-                            Click="ChooseNight_Click"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Image x:Name="NightPreview" Height="42" Width="72" Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed" Margin="0,0,10,0"/>
+                        <Button Style="{StaticResource MacButton}" Content="{l:Tr settings.desktop.wallpaper.choose}"
+                                Click="ChooseNight_Click"/>
+                    </StackPanel>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.desktop.schedule.title}" IsEnabled="{Binding HasSchedule}"
@@ -88,16 +96,22 @@
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.desktop.dayStart.title}" IsEnabled="{Binding HasSchedule}"
                               Description="{l:Tr settings.desktop.dayStart.description}">
-                    <TextBox Style="{StaticResource MacTextBox}" Width="70" Height="26" TextAlignment="Center"
-                             FlowDirection="LeftToRight" Text="{Binding DayStart, Mode=TwoWay}"/>
+                    <TextBox x:Name="DayTime" Style="{StaticResource MacTextBox}" Width="90" MinHeight="32"
+                             TextAlignment="Center" FlowDirection="LeftToRight" LostKeyboardFocus="Time_Commit"
+                             AutomationProperties.Name="{l:Tr settings.desktop.dayStart.title}"
+                             PreviewKeyDown="Time_KeyDown" Text="{Binding DayStart, Mode=TwoWay, UpdateSourceTrigger=Explicit}"/>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.desktop.nightStart.title}" IsEnabled="{Binding HasSchedule}">
-                    <TextBox Style="{StaticResource MacTextBox}" Width="70" Height="26" TextAlignment="Center"
-                             FlowDirection="LeftToRight" Text="{Binding NightStart, Mode=TwoWay}"/>
+                    <TextBox x:Name="NightTime" Style="{StaticResource MacTextBox}" Width="90" MinHeight="32"
+                             TextAlignment="Center" FlowDirection="LeftToRight" LostKeyboardFocus="Time_Commit"
+                             AutomationProperties.Name="{l:Tr settings.desktop.nightStart.title}"
+                             PreviewKeyDown="Time_KeyDown" Text="{Binding NightStart, Mode=TwoWay, UpdateSourceTrigger=Explicit}"/>
                 </c:SettingRow>
             </StackPanel>
         </Border>
+        <TextBlock x:Name="TimeError" Text="{l:Tr settings.desktop.invalidTime}" Foreground="{DynamicResource Brush.Bad}"
+                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="4,0,4,10"/>
         <TextBlock Style="{StaticResource Text.Footnote}" Text="{l:Tr settings.desktop.appearance.footnote}"/>
     </StackPanel>
 </UserControl>

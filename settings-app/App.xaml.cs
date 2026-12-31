@@ -17,7 +17,7 @@ public partial class App : Application
     public static bool Snapshot { get; private set; }
 
     public static string LogPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacWin", "settings.log");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacWin", "settings" + BuildChannel.Suffix + ".log");
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -30,6 +30,13 @@ public partial class App : Application
                 version is { Major: 10, Minor: 0, Build: >= 0 };
             Shutdown(Environment.Is64BitProcess && StableVersion(typeof(Application).Assembly.Location) &&
                      StableVersion(typeof(object).Assembly.Location) ? 0 : 1);
+            return;
+        }
+
+        if (e.Args is ["--query-startup", var target])
+        {
+            try { Shutdown(Autostart.SetupChoice(target)); }
+            catch (Exception) { Shutdown(22); } // Unknown ownership must leave the task alone.
             return;
         }
 
@@ -67,6 +74,17 @@ public partial class App : Application
 
         // --lang <code>: this run only (screenshots, checking a translation).
         Loc.Apply(ArgValue(e.Args, "--lang") ?? SettingsStore.ReadLanguage());
+#if MACWIN_DEV_NAMES
+        if (e.Args is ["--installed"])
+        {
+            bool started = HostControl.ReturnToInstalled();
+            if (!started)
+                MessageBox.Show(Loc.T("settings.channel.failed"), Project.Name, MessageBoxButton.OK,
+                                MessageBoxImage.Warning);
+            Shutdown(started ? 0 : 1);
+            return;
+        }
+#endif
 
         // --record-preview <dir> [--style <name>]: the live preview's genie as PNG frames
         // (README animation).
@@ -80,11 +98,24 @@ public partial class App : Application
 
         string? snapshotDir = ArgValue(e.Args, "--snapshot");
         Snapshot = snapshotDir is not null;
+        // Settle templates before the first binding. A hidden snapshot window has no
+        // reliable composition clock and must never capture an intermediate selection.
+        Motion.StaticReview = Snapshot;
         string? page = ArgValue(e.Args, "--page");
         // Snapshots run beside an open settings window; everything else is one window.
         if (snapshotDir is null)
         {
-            _single = new Mutex(true, @"Local\MacWin_SettingsApp_v1", out bool created);
+            // The installed Start menu shortcut opens this editor directly.
+            // Handle an explicit switch even if this editor is already open.
+            if (page is null && !HostControl.IsRunning &&
+                (HostControl.PeerRunning || e.Args.Contains("--activate")) && !HostControl.Start())
+            {
+                MessageBox.Show(Loc.T("settings.channel.failed"), Project.Name, MessageBoxButton.OK,
+                                MessageBoxImage.Warning);
+                Shutdown(1);
+                return;
+            }
+            _single = new Mutex(true, BuildChannel.Editor, out bool created);
             if (!created)
             {
                 Native.ShowOtherInstance(PageIndexOf(page));
@@ -111,6 +142,16 @@ public partial class App : Application
             if (!Snapshot) CheckSettingsFile();
             var window = new MainWindow(snapshotDir, page);
             MainWindow = window;
+            if (Snapshot)
+            {
+                // Capture the visual tree without taking focus or appearing in Alt+Tab.
+                window.ShowActivated = false;
+                window.ShowInTaskbar = false;
+                window.Opacity = 0;
+                window.IsHitTestVisible = false;
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.Left = window.Top = -32000;
+            }
             window.Show();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -148,6 +189,12 @@ public partial class App : Application
     /// <summary>Logs an unexpected error and tells the user (at most every 10 s).</summary>
     public static void Report(Exception ex)
     {
+        if (Snapshot)
+        {
+            Console.Error.WriteLine(ex);
+            Current.Shutdown(1);
+            return;
+        }
         Log(ex);
         if ((DateTime.UtcNow - _lastReport).TotalSeconds < 10) return;
         _lastReport = DateTime.UtcNow;

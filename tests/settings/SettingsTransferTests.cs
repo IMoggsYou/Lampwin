@@ -21,6 +21,65 @@ internal static class SettingsTransferTests
 
     public static void RunAll(Action<string, Action> run, Action<bool, string> check)
     {
+        run("PageCombinationsRoundTrip", () =>
+        {
+            static JsonObject? RoundTrip(string section, JsonObject options)
+            {
+                var root = new JsonObject { [section] = options };
+                return SettingsTransfer.Import(new JsonObject(), SettingsTransfer.Export(root, "1.0.0"));
+            }
+
+            string[] effects = ["system", "genie", "shatter", "fragments", "zoom"];
+            foreach (string open in effects)
+            foreach (string close in effects)
+            {
+                var section = new JsonObject
+                {
+                    ["openAnimation"] = open, ["closeAnimation"] = close,
+                    ["openDurationMs"] = 100, ["closeDurationMs"] = 1500,
+                };
+                check(JsonNode.DeepEquals(RoundTrip("genie", section)?["genie"], section), $"{open} / {close}");
+            }
+            foreach (int radius in new[] { 0, 1, 8, 15, 40 })
+            foreach (int smoothing in new[] { 0, 35, 100 })
+            {
+                var section = new JsonObject { ["cornerRadius"] = radius, ["cornerSmoothing"] = smoothing };
+                check(JsonNode.DeepEquals(RoundTrip("genie", section)?["genie"], section), $"corners {radius}/{smoothing}");
+            }
+            foreach (string corner in new[] { "topLeft", "topRight", "bottomLeft", "bottomRight" })
+            foreach (string action in new[] { "none", "overview", "desktop", "taskView", "start", "notifications",
+                                             "lock", "displayOff", "screenSaver" })
+            {
+                var section = new JsonObject { ["hotCorners"] = new JsonObject { [corner] = action } };
+                check(JsonNode.DeepEquals(RoundTrip("desktop", section)?["desktop"], section), $"{corner} / {action}");
+            }
+            foreach (string type in new[] { "clock", "calendar", "weather", "system", "battery", "network",
+                                           "notes", "photo", "countdown", "nowPlaying" })
+            foreach (string size in new[] { "small", "medium", "large" })
+            {
+                if (size == "large" && type is not ("calendar" or "weather" or "notes" or "photo")) continue;
+                var entry = new JsonObject { ["id"] = "w1", ["type"] = type, ["size"] = size };
+                var section = new JsonObject { ["items"] = new JsonArray(entry) };
+                check(JsonNode.DeepEquals(RoundTrip("widgets", section)?["widgets"], section), $"{type} / {size}");
+            }
+            foreach (bool checkDaily in new[] { false, true })
+            foreach (bool autoInstall in new[] { false, true })
+            foreach (bool prompt in new[] { false, true })
+            {
+                var section = new JsonObject { ["check"] = checkDaily, ["autoInstall"] = autoInstall, ["prompt"] = prompt };
+                check(JsonNode.DeepEquals(RoundTrip("updates", section)?["updates"], section), "update choices");
+            }
+            foreach (var date in new[] { "2028-02-29", "2027-02-29" })
+            {
+                var row = new JsonObject { ["id"] = "w2", ["type"] = "countdown", ["date"] = date };
+                var result = RoundTrip("widgets", new JsonObject { ["items"] = new JsonArray(row) });
+                check((result is not null) == date.StartsWith("2028", StringComparison.Ordinal), date);
+            }
+            foreach (var time in new[] { "7:5", "00:00", "23:59", "24:00", "19:60" })
+                check((RoundTrip("appearance", new JsonObject { ["dayStart"] = time }) is not null) ==
+                      (time is not ("24:00" or "19:60")), time);
+        });
+
         run("ListBoundaries", () =>
         {
             check(SettingsDocument.ProgramListFits([]), "empty user list preserved");

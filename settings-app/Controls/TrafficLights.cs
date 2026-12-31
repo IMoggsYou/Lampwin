@@ -80,7 +80,7 @@ public sealed class TrafficLights : StackPanel
 
     private void Refresh()
     {
-        bool active = _window?.IsActive ?? true;
+        bool active = App.Snapshot || (_window?.IsActive ?? true);
         bool hover = IsMouseOver;
         foreach (var (button, dot, glyph, fill, stroke) in _buttons)
         {

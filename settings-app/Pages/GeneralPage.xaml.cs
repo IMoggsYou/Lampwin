@@ -4,7 +4,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace MacWin.Settings.Pages;
@@ -16,9 +15,11 @@ public sealed record LanguageOption(string Code, string Name)
 
 public partial class GeneralPage : UserControl
 {
-    private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(1) };
+    private DateTime _stamp;
+    private long _ackDeadline;
+    private bool _operationFailed;
     private FileSystemWatcher? _updateWatcher;
-    private UpdateState _update = UpdateClient.Read();
+    private UpdateState _update = App.Snapshot ? new("idle", null, null, null, null) : UpdateClient.Read();
     private bool _busy;
 
     public GeneralPage()
@@ -29,16 +30,15 @@ public partial class GeneralPage : UserControl
         options.AddRange(Loc.Languages.Select(code => new LanguageOption(code, Loc.NativeName(code))));
         LanguageBox.ItemsSource = options;
 
-        _poll.Tick += (_, _) => UpdateStatus();
         Loaded += (_, _) =>
         {
             UpdateStatus();
+            if (App.Snapshot) return;
             WatchUpdateState();
-            _poll.Start();
+            RefreshStatus();
         };
         Unloaded += (_, _) =>
         {
-            _poll.Stop();
             _updateWatcher?.Dispose();
             _updateWatcher = null;
         };
@@ -57,8 +57,7 @@ public partial class GeneralPage : UserControl
             };
             FileSystemEventHandler changed = (_, _) => Dispatcher.BeginInvoke(() =>
             {
-                _update = UpdateClient.Read();
-                UpdateStatus();
+                if (IsLoaded) RefreshStatus();
             });
             _updateWatcher.Changed += changed;
             _updateWatcher.Created += changed;
@@ -66,16 +65,47 @@ public partial class GeneralPage : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            _updateWatcher = null;   // the 1 s poll still shows the host's state
+            _updateWatcher?.Dispose();
+            _updateWatcher = null;
         }
+    }
+
+    internal void RefreshStatus()
+    {
+        if (!App.Snapshot)
+        {
+            try
+            {
+                DateTime stamp = File.GetLastWriteTimeUtc(UpdateClient.StatePath);
+                if (stamp != _stamp)
+                {
+                    var state = UpdateClient.Read();
+                    // A partial write returns idle. Leave the stamp dirty so the poll retries.
+                    if (state.Status != "idle" || !File.Exists(UpdateClient.StatePath))
+                    {
+                        _stamp = stamp;
+                        _update = state;
+                        _ackDeadline = 0;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            if (_ackDeadline != 0 && (Environment.TickCount64 >= _ackDeadline || !HostControl.IsRunning))
+            {
+                _update = _update with { Status = _update.Status == "checking" ? "failed" : "failedInstall" };
+                _ackDeadline = 0;
+            }
+        }
+        UpdateStatus();
     }
 
     private void UpdateStatus()
     {
-        bool running = HostControl.IsRunning;
+        bool running = App.Snapshot || HostControl.IsRunning;
         StatusRow.Description = Loc.T(_busy ? "settings.general.status.busy"
+            : _operationFailed ? "settings.general.operationFailed"
             : !running ? "settings.general.status.stopped"
-            : HostControl.IsElevated ? "settings.general.status.elevated"
+            : !App.Snapshot && HostControl.IsElevated ? "settings.general.status.elevated"
             : "settings.general.status.normal");
         StartButton.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
         RestartButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
@@ -109,17 +139,18 @@ public partial class GeneralPage : UserControl
         InstallButton.Content = Loc.F("settings.general.updates.install", latest);
         InstallButton.Visibility = WhatsNewButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         CheckButton.IsEnabled = !working && !_busy;   // with MacWin stopped, the check starts it
-        InstallButton.IsEnabled = !working;
+        InstallButton.IsEnabled = !working && !_busy;
     }
 
-    private async Task Run(Func<Task> action)
+    private async Task Run(Func<Task<bool>> action)
     {
+        if (_busy || App.Snapshot) return;
+        _operationFailed = false;
         _busy = true;
         UpdateStatus();
         try
         {
-            await action();
-            await Task.Delay(600);
+            _operationFailed = !await action();
         }
         catch (Exception ex)
         {
@@ -132,11 +163,7 @@ public partial class GeneralPage : UserControl
         }
     }
 
-    private async void Start_Click(object sender, RoutedEventArgs e) => await Run(() =>
-    {
-        HostControl.Start();
-        return Task.CompletedTask;
-    });
+    private async void Start_Click(object sender, RoutedEventArgs e) => await Run(HostControl.EnsureRunningAsync);
 
     private async void Restart_Click(object sender, RoutedEventArgs e) => await Run(HostControl.RestartAsync);
 
@@ -147,19 +174,26 @@ public partial class GeneralPage : UserControl
     {
         if (!HostControl.IsRunning)
         {
-            await Run(async () =>
-            {
-                HostControl.Start();
-                for (int i = 0; i < 50 && !HostControl.IsRunning; i++) await Task.Delay(200);
-            });
+            await Run(HostControl.EnsureRunningAsync);
             if (!HostControl.IsRunning) return;
         }
-        // A host that doesn't answer is a failed check, not silence.
-        _update = _update with { Status = UpdateClient.CheckNow() ? "checking" : "failed" };
-        UpdateStatus();
+        RequestUpdate(false);
     }
 
-    private void Install_Click(object sender, RoutedEventArgs e) => UpdateClient.Install();
+    internal void RequestUpdate(bool install)
+    {
+        if (App.Snapshot || _busy || _ackDeadline != 0) return;
+        RefreshStatus();
+        if (HostControl.IsRunning && _update.Status is "checking" or "downloading" or "installing") return;
+        bool sent = install ? UpdateClient.Install() : UpdateClient.CheckNow();
+        _ackDeadline = sent ? Environment.TickCount64 + 10000 : 0;
+        _update = _update with { Status = install ? (sent ? "downloading" : "failedInstall")
+                                                  : (sent ? "checking" : "failed") };
+        UpdateStatus();
+        UpdateRow.BringIntoView();
+    }
+
+    private void Install_Click(object sender, RoutedEventArgs e) => RequestUpdate(true);
 
     private SettingsStore? Store => (Window.GetWindow(this) as MainWindow)?.Store;
 
@@ -194,7 +228,21 @@ public partial class GeneralPage : UserControl
         {
             // A settings file is a few kilobytes: anything big is something else.
             if (new FileInfo(dialog.FileName).Length > SettingsDocument.MaxBytes ||
-                SettingsDocument.Read(dialog.FileName) is not { } imported || !store.Import(imported.ToJsonString()))
+                SettingsDocument.Read(dialog.FileName) is not { } imported ||
+                store.PreviewImport(imported.ToJsonString()) is not { } pages)
+            {
+                Say(Loc.T("settings.general.transfer.notSettings"), MessageBoxImage.Warning);
+                return;
+            }
+            if (pages.Length == 0)
+            {
+                Say(Loc.T("settings.general.transfer.same"), MessageBoxImage.Information);
+                return;
+            }
+            string summary = string.Join(Environment.NewLine, pages.Select(p => "• " + Loc.T("settings.nav." + p)));
+            if (Say(Loc.T("settings.general.transfer.confirm") + Environment.NewLine + Environment.NewLine + summary,
+                    MessageBoxImage.Question, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            if (!store.Import(imported.ToJsonString()))
             {
                 Say(Loc.T("settings.general.transfer.notSettings"), MessageBoxImage.Warning);
                 return;

@@ -1,8 +1,8 @@
 # Window compatibility
 
-[English](../README.md) · [Polski](../README.pl.md) · [Diagnostics](BUILDING.md#animation-diagnostics)
+[Overview](../README.md) · [Diagnostics](BUILDING.md#animation-diagnostics)
 
-Lampwin 2.2 targets Windows 11 x64. Corner selection is per window. Two windows
+Lampwin 2.3 targets Windows 11 x64. Corner selection is per window. Two windows
 from the same process can use different rendering paths. A window that keeps
 its native corners can still animate.
 
@@ -24,6 +24,17 @@ rendering and an explicit absence of a system backdrop. A reported `AUTO`
 backdrop alone cannot establish what an application draws. A failed backdrop
 query keeps the native path. Maximized and full-screen windows do not get a
 custom cutout. Do not remove system, game or anti-cheat exclusions for testing.
+
+## Checks during 2.3 development
+
+The Windows 11 upgrade from 2.2.0 preserved the settings file and the startup
+task. The following results cover the sample programs on one test setup.
+
+| Check | Observation | Scope |
+| --- | --- | --- |
+| Focus changes | 100 consecutive switches at 110 ms intervals, no extra lifecycle animation requests | Two open x64 and x86 test windows. Earlier 90 ms runs were interrupted. This measures foreground changes, not physical Alt+Tab input. |
+| Corners and materials | 56 checks passed per architecture | Synthetic frames on x64 and x86. Snap and real application visuals still need separate checks. |
+| Open, close, minimize and restore | All three x64 sequences passed. The first open request was missing in each of three fresh x86 processes. | The 32-bit helper can arrive after the first window becomes visible. Subsequent requests were recorded. |
 
 ## Observations during 2.2 development
 

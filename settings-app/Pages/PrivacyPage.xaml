@@ -15,10 +15,6 @@
                         <Button x:Name="ExplorerButton" Style="{StaticResource MacButton}" Margin="0,0,8,0"
                                 Visibility="Collapsed" Content="{l:Tr settings.privacy.restartExplorer}"
                                 Click="RestartExplorer_Click"/>
-                        <Button x:Name="DiscardButton" Style="{StaticResource MacButton}" Margin="0,0,8,0"
-                                Content="{l:Tr settings.privacy.discard}" Click="Discard_Click"/>
-                        <Button x:Name="ApplyButton" Style="{StaticResource MacPrimaryButton}"
-                                Content="{l:Tr settings.privacy.apply}" Click="Apply_Click"/>
                     </StackPanel>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
@@ -33,15 +29,15 @@
         <!-- One group per PrivacyCatalog.Groups, built from the catalogue -->
         <StackPanel x:Name="Groups"/>
 
-        <!-- The same buttons again at the end of the long list, while something waits -->
-        <Border x:Name="BottomBar" Style="{StaticResource Group}" Visibility="Collapsed">
+        <!-- Hosted outside the scroller so the pending actions stay reachable. -->
+        <Border x:Name="BottomBar" AutomationProperties.LiveSetting="Polite" Style="{StaticResource Group}" Visibility="Collapsed">
             <c:SettingRow x:Name="BottomRow" Title="{l:Tr settings.privacy.summary.title}">
-                <StackPanel Orientation="Horizontal">
+                <WrapPanel>
                     <Button x:Name="BottomDiscardButton" Style="{StaticResource MacButton}" Margin="0,0,8,0"
                             Content="{l:Tr settings.privacy.discard}" Click="Discard_Click"/>
                     <Button x:Name="BottomApplyButton" Style="{StaticResource MacPrimaryButton}"
                             Content="{l:Tr settings.privacy.apply}" Click="Apply_Click"/>
-                </StackPanel>
+                </WrapPanel>
             </c:SettingRow>
         </Border>
     </StackPanel>

@@ -405,7 +405,7 @@ void Overview::Paint(HDC target) {
         SetBkMode(dc, TRANSPARENT);
         for (int i = 0; i < (int)items_.size(); ++i) {
             const Item& it = items_[i];
-            const bool lit = i == hover_ || i == selected_;
+            const bool lit = i == (selected_ >= 0 ? selected_ : hover_);
             if (lit) {
                 // A ring around the window (the thumbnail covers the inside).
                 HPEN pen = CreatePen(PS_SOLID, ring, accent);
@@ -460,7 +460,20 @@ void Overview::Choose(int index) {
     // Let Windows activate the choice once. A later click in another window
     // during the closing animation must never be undone by Finish().
     HWND chosen = items_[index].window;
-    if (IsWindow(chosen)) SetForegroundWindow(chosen);
+    if (!IsWindow(chosen) || !IsWindowVisible(chosen)) {
+        // The thumbnail can disappear while the user is deciding. Keep the
+        // overview open if another live window is still available.
+        for (int step = 1; step < (int)items_.size(); ++step) {
+            int next = (index + step) % (int)items_.size();
+            if (IsWindow(items_[next].window) && IsWindowVisible(items_[next].window)) {
+                hover_ = -1;
+                Select(next);
+                return;
+            }
+        }
+    } else {
+        SetForegroundWindow(chosen);
+    }
     if (hwnd_ && phase_ != Phase::Closing) StartPhase(Phase::Closing);
 }
 
@@ -558,6 +571,7 @@ LRESULT Overview::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (phase_ != Phase::Closing) StartPhase(Phase::Closing);
             return 0;
         case WM_KEYDOWN:
+            if (phase_ == Phase::Closing) return 0;
             switch (wp) {
                 case VK_ESCAPE:
                     if (phase_ != Phase::Closing) StartPhase(Phase::Closing);
@@ -579,10 +593,7 @@ LRESULT Overview::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     MoveSelection(0, 1);
                     break;
                 case VK_TAB:
-                    if (!items_.empty()) {
-                        const int n = (int)items_.size(), step = GetKeyState(VK_SHIFT) < 0 ? n - 1 : 1;
-                        Select(((selected_ >= 0 ? selected_ : hover_ >= 0 ? hover_ : n - 1) + step) % n);
-                    }
+                    Select(TabTarget((int)items_.size(), selected_ >= 0 ? selected_ : hover_, GetKeyState(VK_SHIFT) < 0));
                     break;
             }
             return 0;

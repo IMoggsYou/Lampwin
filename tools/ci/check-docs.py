@@ -61,6 +61,7 @@ def gallery(images):
     for name in sorted(expected):
         digest = hashlib.sha256((media / name).read_bytes()).hexdigest()
         check(digest == record["outputs"][name], f"Regenerate or review docs/media/{name}")
+    check("en-dark/icon-review.png" in record["inputs"], "Missing icon comparison from the README gallery")
     frames = {f"modern/frame{i:04d}.png" for i in range(207)}
     check(frames == {p for p in record["inputs"] if p.startswith("modern/")}, "Incomplete preview input list")
     check(all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in record["inputs"].values()),

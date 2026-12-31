@@ -27,41 +27,54 @@ public static class AppIconActions
         return _programs;
     }
 
-    /// <summary>Imports `files` on a few threads at once; reports (done, total) on the UI
-    /// thread. Files that hold no usable image come back in Failed.</summary>
-    public static async Task<(List<LibraryIcon> Added, List<string> Failed)> ImportAsync(
-        IReadOnlyList<string> files, IProgress<(int Done, int Total)>? progress = null, Func<string, string?>? name = null)
+    internal sealed record SkippedIcon(string File, string Reason);
+
+    // Keep input order for equal names. The first usable file wins, regardless of thread timing.
+    internal static async Task<(List<LibraryIcon> Added, List<SkippedIcon> Failed)> ImportAsync(
+        IReadOnlyList<string> files, IProgress<(int Done, int Total)>? progress = null)
     {
-        var queue = new ConcurrentQueue<string>(files);
+        var queue = new ConcurrentQueue<IGrouping<string, string>>(
+            files.GroupBy(AppIconStore.ImportName, StringComparer.OrdinalIgnoreCase));
         var added = new ConcurrentBag<LibraryIcon>();
-        var failed = new ConcurrentBag<string>();
+        var failed = new ConcurrentBag<SkippedIcon>();
         int done = 0;
         int workers = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-        var tasks = Enumerable.Range(0, Math.Min(workers, files.Count)).Select(_ => Sta(() =>
+        var tasks = Enumerable.Range(0, Math.Min(workers, queue.Count)).Select(_ => Sta(() =>
         {
-            while (queue.TryDequeue(out string? file))
+            while (queue.TryDequeue(out var group))
             {
-                try
+                bool imported = false;
+                foreach (string file in group)
                 {
-                    added.Add(AppIconStore.Import(file, name?.Invoke(file)));
+                    string? reason = null;
+                    try
+                    {
+                        if (imported) reason = "duplicate";
+                        else if (new FileInfo(file).Length > IconImport.MaxBytes) reason = "size";
+                        else
+                        {
+                            added.Add(AppIconStore.Import(file, group.Key));
+                            imported = true;
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
+                                                   or UnauthorizedAccessException or FileFormatException or ArgumentException
+                                                   or InvalidOperationException or System.Runtime.InteropServices.COMException
+                                                   or OverflowException)
+                    {
+                        reason = ex is UnauthorizedAccessException or IOException
+                            ? "access" : "format";
+                    }
+                    if (reason is not null) failed.Add(new(file, reason));
+                    int n = Interlocked.Increment(ref done);
+                    progress?.Report((n, files.Count));
                 }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
-                                               or UnauthorizedAccessException or FileFormatException or ArgumentException
-                                               or InvalidOperationException or System.Runtime.InteropServices.COMException
-                                               or OverflowException)
-                {
-                    failed.Add(Path.GetFileName(file));
-                }
-                int n = Interlocked.Increment(ref done);
-                progress?.Report((n, files.Count));
             }
             return 0;
         }));
         await Task.WhenAll(tasks);
-        // Same name from two files: the later import replaced the earlier one.
-        var unique = added.GroupBy(i => i.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
-            .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        return (unique, failed.Order(StringComparer.CurrentCultureIgnoreCase).ToList());
+        return (added.OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList(),
+                failed.OrderBy(f => f.File, StringComparer.CurrentCultureIgnoreCase).ToList());
     }
 
     /// <summary>The icon goes to `exe` (null: to nobody). A program has one icon: whichever
@@ -141,48 +154,6 @@ public static class AppIconActions
         });
     }
 
-    /// <summary>Adds a set's icons to the library and gives them to its programs; programs
-    /// the set has no icon for get their own back. Returns how many programs got an icon.</summary>
-    public static async Task<int> LoadSetAsync(SettingsModel model, string path, IProgress<(int Done, int Total)>? progress)
-    {
-        string folder = Path.Combine(Path.GetTempPath(), "MacWin-set-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var apps = await Sta(() => AppIconStore.ExtractSet(path, folder));
-            var files = Directory.GetFiles(folder, "*.ico");
-            var (added, _) = await ImportAsync(files, progress, f => Path.GetFileNameWithoutExtension(f));
-            var byId = added.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
-            foreach (var c in model.AppIconChoices.Where(c => !apps.ContainsKey(c.Program)).ToList())
-            {
-                await Sta(() =>
-                {
-                    AppIconStore.Unassign(c.Program);
-                    return 0;
-                });
-                model.AppIconChoices.Remove(c);
-            }
-            int given = 0;
-            foreach (var (exe, id) in apps)
-            {
-                if (!byId.TryGetValue(id, out var icon)) continue;
-                await GiveAsync(model, icon, exe);
-                given++;
-            }
-            return given;
-        }
-        finally
-        {
-            try
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Temp files: Windows cleans them up eventually.
-            }
-        }
-    }
-
     /// <summary>Runs one bigger change at a time (an import, a set, a reset, the bundled
     /// icons at start), so two never work on the same files.</summary>
     public static async Task<T> Exclusive<T>(Func<Task<T>> work)
@@ -207,11 +178,11 @@ public static class AppIconActions
         {
             var files = await Sta(AppIconStore.NewBundledFiles);
             if (files.Count == 0) return;
-            var (added, _) = await ImportAsync(files);
+            var (added, failed) = await ImportAsync(files);
             await AutoGiveAsync(model, added);
             await Sta(() =>
             {
-                AppIconStore.MarkSeen(files);
+                AppIconStore.MarkSeen(files.Except(failed.Select(item => item.File), StringComparer.OrdinalIgnoreCase));
                 return 0;
             });
             Changed?.Invoke();

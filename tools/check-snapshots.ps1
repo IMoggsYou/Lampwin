@@ -5,6 +5,9 @@ param(
     [string]$Output = 'build/snapshots',
     [switch]$ScaleMatrix,
     [switch]$Media,
+    [switch]$SettingsOnly,
+    [switch]$PreviewOnly,
+    [switch]$Review,
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -14,7 +17,8 @@ $pages = @(0..10 | ForEach-Object { "page$_.png" }) + @(0..3 | ForEach-Object { 
 $manifest = [Collections.Generic.List[object]]::new()
 
 function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, [string[]]$Files, [switch]$Dark) {
-    $scales = $ScaleMatrix -and $Name -in 'settings-en','settings-pl'
+    $scales = $ScaleMatrix -and $Name -in 'settings-en','settings-pl','settings-pl-light','en-dark'
+    $reviewPage = $Review -or ($Media -and $Name -eq 'en-dark')
     $folder = [IO.Path]::GetFullPath((Join-Path $Output $Name))
     if (!$VerifyOnly) {
         # A previous build must never supply missing images for this run.
@@ -23,6 +27,7 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         $arguments = @($Command, ('"{0}"' -f $folder), '--lang', $Language)
         if ($Command -eq '--record-preview') { $arguments += @('--style', $Name) }
         if ($Command -eq '--snapshot' -and $scales) { $arguments += '--snapshot-scales' }
+        if ($Command -eq '--snapshot' -and $reviewPage) { $arguments += '--snapshot-review' }
         if ($Dark) { $arguments += @('--theme', 'dark') }
         elseif ($Command -ne '--island-snapshot') { $arguments += @('--theme', 'light') }
         $process = Start-Process (Join-Path $Bin $exe) -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
@@ -32,10 +37,33 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
         if (!(Test-Path -LiteralPath (Join-Path $folder $file) -PathType Leaf)) { throw "Missing $Name/$file" }
     }
     if ($Command -eq '--snapshot') {
+        $ids = 'animations','corners','widgets','island','desktop','icons','general','exclusions','privacy','tweaks','about'
+        if ($reviewPage) {
+            $cases = @('rules.png','privacy-draft.png','tweaks-draft.png','gallery.png','search.png','welcome-error.png',
+                       'icon-review.png','compact-welcome.png','compact-update.png','layout.txt','review-ok.txt')
+            foreach ($case in $cases) {
+                if (!(Test-Path -LiteralPath (Join-Path $folder $case) -PathType Leaf)) { throw "Missing $Name/$case" }
+            }
+            $layout = @(Get-Content -LiteralPath (Join-Path $folder 'layout.txt'))
+            foreach ($id in $ids) {
+                if (!(Test-Path -LiteralPath (Join-Path $folder "compact-$id.png") -PathType Leaf)) {
+                    throw "Missing compact page $Name/$id"
+                }
+                foreach ($size in '880x640','740x480') {
+                    if (@($layout -match "^$id $size rows=[0-9]+ scroll=").Count -ne 1) {
+                        throw "Missing or duplicate layout check for $Name/$id at $size"
+                    }
+                }
+            }
+        }
+        $frames = @(0..3 | ForEach-Object {
+            (Get-FileHash -LiteralPath (Join-Path $folder "genie$_.png") -Algorithm SHA256).Hash
+        })
+        if (@($frames | Sort-Object -Unique).Count -ne 4) { throw "Repeated genie preview frames in $Name" }
         $index = Get-Content -LiteralPath (Join-Path $folder 'pages.json') -Raw | ConvertFrom-Json
         $names = @($index.PSObject.Properties | ForEach-Object { $_.Value })
         if (@($names | Sort-Object -Unique).Count -ne $names.Count) { throw 'Duplicate settings screenshot' }
-        foreach ($id in 'animations','corners','widgets','island','desktop','icons','general','exclusions','privacy','tweaks','about') {
+        foreach ($id in $ids) {
             if ($index.$id -notmatch '^page[0-9]+\.png$' -or
                 !(Test-Path -LiteralPath (Join-Path $folder $index.$id) -PathType Leaf)) { throw "Missing page $id" }
             if ($scales) {
@@ -59,8 +87,8 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
             }
             # Sample the interior too. Empty renders can have a valid header and a large file size.
             $colors = [Collections.Generic.HashSet[int]]::new()
-            for ($y = 1; $y -lt $image.Height; $y += 13) {
-                for ($x = 1; $x -lt $image.Width; $x += 13) {
+            for ($y = 1; $y -lt $image.Height -and $colors.Count -lt 8; $y += 13) {
+                for ($x = 1; $x -lt $image.Width -and $colors.Count -lt 8; $x += 13) {
                     $pixel = $image.GetPixel($x, $y)
                     if ($pixel.A -gt 0) { [void]$colors.Add($pixel.ToArgb()) }
                 }
@@ -73,11 +101,60 @@ function Test-SnapshotGroup([string]$Name, [string]$Command, [string]$Language, 
     Write-Output "Validated $Name"
 }
 
-Test-SnapshotGroup settings-en --snapshot en $pages
-Test-SnapshotGroup settings-pl --snapshot pl $pages -Dark
-Test-SnapshotGroup widgets-light --widget-snapshot en @('widgets.png')
-Test-SnapshotGroup widgets-dark --widget-snapshot pl @('widgets.png') -Dark
-Test-SnapshotGroup island --island-snapshot en @('island.png', 'island-motion.png')
+function Test-PreviewLoop([string]$Style) {
+    $files = @(0..206 | ForEach-Object { 'frame{0:0000}.png' -f $_ })
+    Test-SnapshotGroup $Style --record-preview en $files
+    $loop = @($manifest | Where-Object { $_.path.StartsWith("$Style/") } | Sort-Object { $_.path })
+    if ($loop.Count -ne $files.Count) { throw "Incomplete $Style preview" }
+
+    # The recorder samples a 600 ms transition at 30 Hz and retraces it on restore.
+    # Ignore holds at the ends. Scale reaches a fully invisible window slightly earlier.
+    $steps = [Collections.Generic.List[string]]::new()
+    foreach ($frame in $loop) {
+        if (!$steps.Count -or $steps[-1] -ne $frame.sha256) { $steps.Add($frame.sha256) }
+    }
+    # Alpha quantization can hide the last one to three scale frames depending
+    # on the theme. Require every earlier sample and the same path in reverse.
+    $span = @($loop[37..55].sha256 | Sort-Object -Unique).Count - 1
+    $minimum = if ($Style -eq 'scale') { 15 } else { 18 }
+    if ($span -lt $minimum -or $steps.Count -ne 4 * $span + 1 -or
+        @($steps[0..$span] | Sort-Object -Unique).Count -ne $span + 1 -or
+        $steps[0] -ne $loop[37].sha256 -or $steps[$span] -ne $loop[55].sha256 -or
+        $steps[0] -ne $loop[96].sha256 -or $steps[$span] -ne $loop[151].sha256) {
+        throw "Missing or repeated $Style motion steps"
+    }
+    for ($i = 0; $i -lt $steps.Count; $i++) {
+        $offset = $i % (2 * $span)
+        $expected = [Math]::Min($offset, 2 * $span - $offset)
+        if ($steps[$i] -ne $steps[$expected]) { throw "Broken $Style return or second loop at step $i" }
+    }
+    if ($loop[46].sha256 -in $midpoints) { throw "Duplicate motion for $Style" }
+    $midpoints.Add($loop[46].sha256)
+}
+
+$midpoints = [Collections.Generic.List[string]]::new()
+if ($PreviewOnly -and ($Media -or $SettingsOnly -or $ScaleMatrix -or $Review)) {
+    throw 'PreviewOnly accepts only Bin, Output and VerifyOnly.'
+}
+if (!$PreviewOnly) {
+    Test-SnapshotGroup settings-en --snapshot en $pages
+    Test-SnapshotGroup settings-pl --snapshot pl $pages -Dark
+    if ($ScaleMatrix) {
+        Test-SnapshotGroup settings-pl-light --snapshot pl $pages
+        if (-not $Media) { Test-SnapshotGroup en-dark --snapshot en $pages -Dark }
+    }
+    if ($SettingsOnly) {
+        if ($Media) { throw 'Media and SettingsOnly cannot be combined.' }
+        if (!$VerifyOnly) { $manifest | ConvertTo-Json | Set-Content (Join-Path $Output 'manifest.json') -Encoding utf8 }
+        Write-Output "Validated $($manifest.Count) settings PNGs."
+        return
+    }
+    Test-SnapshotGroup widgets-light --widget-snapshot en @('widgets.png')
+    Test-SnapshotGroup widgets-dark --widget-snapshot pl @('widgets.png') -Dark
+    Test-SnapshotGroup island --island-snapshot en @('island.png', 'island-motion.png')
+} else {
+    foreach ($name in 'modern','classic','scale') { Test-PreviewLoop $name }
+}
 $frames = @(0..29 | ForEach-Object { 'frame{0:0000}.png' -f $_ })
 foreach ($style in 'shatter','fragments') {
     Test-SnapshotGroup $style --record-preview en $frames -Dark
@@ -99,12 +176,7 @@ if ($Media) {
     foreach ($lang in 'ja','ar','hi','pl') {
         Test-SnapshotGroup $lang --snapshot $lang $pages
     }
-    $loop = @(0..206 | ForEach-Object { 'frame{0:0000}.png' -f $_ })
-    Test-SnapshotGroup modern --record-preview en $loop
-    $motion = @($manifest | Where-Object { $_.path.StartsWith('modern/') })
-    if ($motion.Count -ne $loop.Count -or @($motion.sha256 | Sort-Object -Unique).Count -lt 20) {
-        throw 'Missing or static genie preview'
-    }
+    Test-PreviewLoop modern
 }
 if (!$VerifyOnly) { $manifest | ConvertTo-Json | Set-Content (Join-Path $Output 'manifest.json') -Encoding utf8 }
 Write-Output "Validated $($manifest.Count) PNGs."

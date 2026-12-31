@@ -26,6 +26,7 @@ const UINT WM_APP_CONFIG = WM_APP + 1;   // lParam: ConfigUpdate*
 const UINT WM_APP_MEDIA = WM_APP + 2;    // lParam: widgets::MediaInfo*
 const UINT WM_APP_CHANGE = WM_APP + 3;   // wParam: Change
 const UINT WM_APP_FOREGROUND = WM_APP + 4;
+const UINT WM_APP_DPI = WM_APP + 5;
 const UINT_PTR kFrameTimer = 1, kTickTimer = 2, kHoverTimer = 3, kLeaveTimer = 4;
 
 // The window: room for the largest card and the bubble beside it, the island's top 8 DIPs
@@ -588,7 +589,7 @@ void Island::Place() {
     MONITORINFO mi = {sizeof(mi)};
     if (!GetMonitorInfoW(mon, &mi)) return;
     UINT dpiX = 96, dpiY = 96;
-    GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
+    if (FAILED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || !dpiX) dpiX = 96;
     unit_ = dpiX / 96.0f;
     size_ = {(LONG)lroundf(kBoxW * unit_), (LONG)lroundf(kBoxH * unit_)};
     origin_ = {(mi.rcWork.left + mi.rcWork.right) / 2 - size_.cx / 2, mi.rcWork.top};
@@ -870,6 +871,17 @@ LRESULT Island::Handle(UINT m, WPARAM wp, LPARAM lp) {
             Update();
             return 0;
         }
+        case WM_DPICHANGED:
+            // Updating a layered window can itself change the effective DPI.
+            // Finish that frame before replacing its drawing surface.
+            PostMessageW(hwnd_, WM_APP_DPI, 0, 0);
+            return 0;
+        case WM_APP_DPI:
+            if (visible_) {
+                Place();
+                Render();
+            }
+            return 0;
         case WM_APP_FOREGROUND:
             if (visible_ && config_.followActive) {
                 Place();

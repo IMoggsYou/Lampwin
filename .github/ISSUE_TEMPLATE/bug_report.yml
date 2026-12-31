@@ -23,7 +23,7 @@ body:
     attributes:
       label: Lampwin version
       description: Shown on the About page of the Lampwin settings.
-      placeholder: "2.2.0"
+      placeholder: "2.3.0"
     validations:
       required: true
   - type: input

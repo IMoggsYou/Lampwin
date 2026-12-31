@@ -189,8 +189,10 @@ public sealed class GeniePreview : Grid
     private void UpdateRunning(bool force = true)
     {
         // Windows' animation effects off: the preview shows the window at rest.
-        bool run = force && IsLoaded && IsVisible && Motion.On;
-        IsEnabled = run;
+        bool visible = force && IsLoaded && IsVisible;
+        bool run = visible && Motion.On;
+        // A diagnostic still represents the control as the user would see it.
+        IsEnabled = visible && SystemParameters.ClientAreaAnimation;
         if (run != _running)
         {
             _running = run;
@@ -315,6 +317,16 @@ public sealed class GeniePreview : Grid
 
     /// <summary>The scene at `nowMs` on a clock of its own: frame-exact recordings.</summary>
     internal void RenderFrame(double nowMs) => Step(nowMs, loop: true);
+
+    // A hidden snapshot window has no foreground animation loop. Sample the real
+    // minimization phase directly, independently of display refresh and PNG encoding.
+    internal void RenderMinimizeFrame(double progress)
+    {
+        ManualClock = true;
+        _started = true;
+        Enter(Phase.Minimizing, 0, 0);
+        Step(Math.Clamp(progress, 0, 1) * Math.Max(50, DurationMs), loop: false);
+    }
 
     private void OnFrame(object? sender, EventArgs e)
     {
@@ -450,14 +462,12 @@ public sealed class GeniePreview : Grid
 
     private void SetIndicator(double t)
     {
-        // The running-app dash under the icon is wide while the window is on screen.
-        double target = t < 0.5 ? 14 : 6;
-        if (_indicator.Width != target)
-        {
-            double w = _indicator.Width + (target - _indicator.Width) * 0.18;
-            _indicator.Width = Math.Abs(target - w) < 0.05 ? target : w;
-            Canvas.SetLeft(_indicator, _dockX - _indicator.Width / 2);
-        }
+        // Position follows the same clock when scrubbing, reversing or recording.
+        double phase = Math.Clamp((t - 0.36) / 0.48, 0, 1);
+        double width = 14 - 8 * phase * phase * (3 - 2 * phase);
+        if (_indicator.Width == width) return;
+        _indicator.Width = width;
+        Canvas.SetLeft(_indicator, _dockX - width / 2);
     }
 
     private void BuildMesh(int n)
@@ -493,17 +503,19 @@ public sealed class GeniePreview : Grid
         {
             GenieMath.Classic => new GenieMath.Rect(_dockX, TaskbarTop, 6, 0),
             GenieMath.Scale => GenieMath.ScaleEnd(_winRect, _dockX, iconY, IconSize),
-            _ => new GenieMath.Rect(_dockX - IconSize / 2, iconY, IconSize, IconSize / 2),
+            _ => new GenieMath.Rect(_dockX, iconY, IconSize, 0),
         };
         int n = _meshTiles;
         var pts = new Point3DCollection((n + 1) * (n + 1));
         for (int y = 0; y <= n; y++)
         {
+            // The preview has a horizontal taskbar. A row is affine in x for
+            // all three grid styles, so evaluate its endpoints just once.
+            double v = (double)y / n;
+            var (left, py) = GenieMath.Vertex(style, 0, v, t, _winRect, dock);
+            var (right, _) = GenieMath.Vertex(style, 1, v, t, _winRect, dock);
             for (int x = 0; x <= n; x++)
-            {
-                var (px, py) = GenieMath.Vertex(style, (double)x / n, (double)y / n, t, _winRect, dock);
-                pts.Add(new Point3D(px, H - py, 0));
-            }
+                pts.Add(new Point3D(left + (right - left) * x / n, H - py, 0));
         }
         pts.Freeze();
         _mesh.Positions = pts;

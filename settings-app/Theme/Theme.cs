@@ -13,6 +13,14 @@ namespace MacWin.Settings;
 /// </summary>
 public static class Theme
 {
+    static Theme()
+    {
+        SystemParameters.StaticPropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SystemParameters.HighContrast)) Apply(IsDark);
+        };
+    }
+
     public static bool IsDark { get; private set; }
     public static event Action? Changed;
 
@@ -29,7 +37,19 @@ public static class Theme
         var resources = Application.Current.Resources;
         foreach (var (key, hex) in palette)
         {
-            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            Color color = (Color)ColorConverter.ConvertFromString(hex);
+            if (SystemParameters.HighContrast)
+                color = key switch
+                {
+                    "Text" or "TextSecondary" or "TextTertiary" or "Accent" or "Good" or "Bad" or
+                    "ControlBorder" or "FieldBorder" or "FocusRing" or "WindowOutline" or "Separator" or
+                    "GroupBorder" or "ScrollThumb" or "ToggleOff" => SystemColors.WindowTextColor,
+                    "AccentFill" or "AccentHover" or "AccentPressed" or "ListSelected" => SystemColors.HighlightColor,
+                    "OnAccent" => SystemColors.HighlightTextColor,
+                    "Knob" => SystemColors.HighlightTextColor,
+                    _ => SystemColors.WindowColor,
+                };
+            var brush = new SolidColorBrush(color);
             brush.Freeze();
             resources["Brush." + key] = brush;
         }
@@ -41,16 +61,17 @@ public static class Theme
 
     private static readonly (string, string)[] Light =
     {
-        ("WindowBg", "#FFF5F5F7"),
-        ("WindowBase", "#FFE8E8EC"),
+        ("OnAccent", "#FFFFFFFF"),
+        ("WindowBg", "#FFF6F7F9"),
+        ("WindowBase", "#FFE9EDF3"),
         ("WindowOutline", "#2E000000"),
         ("Sidebar", "#99ECECF0"),
         ("Group", "#FFFFFFFF"),
-        ("GroupBorder", "#FFE3E3E8"),
+        ("GroupBorder", "#FFDCE1E8"),
         ("Separator", "#FFE5E5EA"),
         ("Text", "#FF1D1D1F"),
-        ("TextSecondary", "#FF6E6E73"),
-        ("TextTertiary", "#FFAEAEB2"),
+        ("TextSecondary", "#FF5C6069"),
+        ("TextTertiary", "#FF686A70"),
         ("Accent", "#FF0064CC"),
         ("AccentFill", "#FF0064CC"),
         ("AccentHover", "#FF006BD9"),
@@ -59,13 +80,13 @@ public static class Theme
         ("ControlBorder", "#FFCFCFD4"),
         ("ControlHover", "#FFF4F4F6"),
         ("ControlPressed", "#FFE6E6EA"),
-        ("ToggleOff", "#FFE3E3E8"),
+        ("ToggleOff", "#FFDCE1E8"),
         ("Knob", "#FFFFFFFF"),
         ("SegmentBg", "#FFE6E6EB"),
         ("SegmentPill", "#FFFFFFFF"),
         ("SidebarHover", "#12000000"),
         ("Field", "#FFFFFFFF"),
-        ("FieldBorder", "#FFD1D1D6"),
+        ("FieldBorder", "#FFBBC0C8"),
         ("FocusRing", "#59007AFF"),
         ("ScrollThumb", "#59000000"),
         ("TrafficInactive", "#FFD5D5D9"),
@@ -77,22 +98,23 @@ public static class Theme
 
     private static readonly (string, string)[] Dark =
     {
-        ("WindowBg", "#FF1E1E20"),
-        ("WindowBase", "#FF262629"),
+        ("OnAccent", "#FFFFFFFF"),
+        ("WindowBg", "#FF1E1F22"),
+        ("WindowBase", "#FF25262A"),
         ("WindowOutline", "#38FFFFFF"),
         ("Sidebar", "#8C262629"),
-        ("Group", "#FF2A2A2D"),
-        ("GroupBorder", "#FF37373A"),
-        ("Separator", "#FF3A3A3D"),
-        ("Text", "#FFF5F5F7"),
-        ("TextSecondary", "#FF98989D"),
-        ("TextTertiary", "#FF636366"),
-        ("Accent", "#FF65B1FF"),
-        ("AccentFill", "#FF0869D0"),
+        ("Group", "#FF2A2C30"),
+        ("GroupBorder", "#FF3D4045"),
+        ("Separator", "#FF393C42"),
+        ("Text", "#FFF6F7F9"),
+        ("TextSecondary", "#FFB8BCC6"),
+        ("TextTertiary", "#FFADB1B9"),
+        ("Accent", "#FF86BEFF"),
+        ("AccentFill", "#FF1262C6"),
         ("AccentHover", "#FF096CDC"),
         ("AccentPressed", "#FF0757AC"),
-        ("Control", "#FF3A3A3D"),
-        ("ControlBorder", "#FF4A4A4D"),
+        ("Control", "#FF393C42"),
+        ("ControlBorder", "#FF535961"),
         ("ControlHover", "#FF444447"),
         ("ControlPressed", "#FF505053"),
         ("ToggleOff", "#FF3C3C3F"),
@@ -100,7 +122,7 @@ public static class Theme
         ("SegmentBg", "#FF333336"),
         ("SegmentPill", "#FF5C5C60"),
         ("SidebarHover", "#14FFFFFF"),
-        ("Field", "#FF2C2C2E"),
+        ("Field", "#FF34363B"),
         ("FieldBorder", "#FF48484A"),
         ("FocusRing", "#800A84FF"),
         ("ScrollThumb", "#66FFFFFF"),

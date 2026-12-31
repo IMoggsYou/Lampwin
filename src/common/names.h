@@ -7,13 +7,23 @@
 // Bump the _vN suffix whenever the layout of SharedSettings or AnimRequest changes,
 // so mismatched builds never talk to each other.
 
-// A test build (preset x64-dev) names all of these differently, so it can run while an
-// installed MacWin is stopped but older processes still hold that one's objects.
+// IPC objects remain private to each channel. Both builds also reserve the
+// original session mutex so older releases cannot attach a second engine.
 #ifdef MACWIN_DEV_NAMES
 #define MACWIN_NS L"Dev_"
+#define MACWIN_PEER_NS L""
+#define MACWIN_FILE_SUFFIX L"-dev"
 #else
 #define MACWIN_NS L""
+#define MACWIN_PEER_NS L"Dev_"
+#define MACWIN_FILE_SUFFIX L""
 #endif
+
+#define MACWIN_DESKTOP_OWNER      L"Local\\MacWin_SingleInstance_v1"
+#define MACWIN_PEER_CLASS         L"MacWinHost_" MACWIN_PEER_NS L"v1"
+#define MACWIN_PEER_QUIT          L"MacWin_" MACWIN_PEER_NS L"Quit_v1"
+#define MACWIN_PEER_INSTANCE      L"Local\\MacWin_" MACWIN_PEER_NS L"SingleInstance_v1"
+#define MACWIN_SETTINGS_APP       L"Local\\MacWin_" MACWIN_NS L"SettingsApp_v1"
 
 #define MACWIN_SETTINGS_SECTION   L"Local\\MacWin_" MACWIN_NS L"Settings_v1"
 #define MACWIN_SINGLE_INSTANCE    L"Local\\MacWin_" MACWIN_NS L"SingleInstance_v1"

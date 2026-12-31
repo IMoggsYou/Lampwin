@@ -39,7 +39,50 @@ public partial class ProgramList : UserControl
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateEmpty();
 
-    private void UpdateEmpty() => EmptyText.Visibility = Items is { Count: > 0 } ? Visibility.Collapsed : Visibility.Visible;
+    private (string Value, int Index)? _removed;
+
+    private void UpdateEmpty()
+    {
+        bool empty = Items is not { Count: > 0 };
+        List.Visibility = !empty ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Visibility = empty && _removed is null ? Visibility.Visible : Visibility.Collapsed;
+        UndoButton.Visibility = _removed is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void Message(string? key)
+    {
+        Feedback.Text = key is null ? "" : Loc.T(key);
+        Feedback.Visibility = key is null ? Visibility.Collapsed : Visibility.Visible;
+        if (key is not null)
+            System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(Feedback)
+                ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+    }
+
+    private void New_Click(object sender, RoutedEventArgs e)
+    {
+        Message(null);
+        Actions.Visibility = Visibility.Collapsed;
+        Editor.Visibility = Visibility.Visible;
+        NameBox.Focus();
+    }
+
+    private void EndEdit()
+    {
+        Editor.Visibility = Visibility.Collapsed;
+        Actions.Visibility = Visibility.Visible;
+        NameBox.Clear();
+        NewButton.Focus();
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => EndEdit();
+    private void NameBox_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (AddButton is null) return;
+        AddButton.IsEnabled = Normalize(NameBox.Text).Length > 0;
+        Message(null);
+    }
+
+    private static string Normalize(string raw) => raw.Trim().Trim('"').Trim().ToLowerInvariant();
 
     internal static bool CheckCapacity(DependencyObject owner, IEnumerable<string> values)
     {
@@ -50,32 +93,42 @@ public partial class ProgramList : UserControl
         return false;
     }
 
-    private bool Add(string raw)
+    private void Commit()
     {
-        if (Items is null) return false;
-        string name = raw.Trim().Trim('"').ToLowerInvariant();
-        if (name.Length == 0) return false;
-        string? match = Items.FirstOrDefault(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (Items is null) return;
+        string name = Normalize(NameBox.Text);
+        if (name.Length == 0) return;
+        string? match = Items.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (match is null)
         {
-            if (!CheckCapacity(this, Items.Append(name))) return false;
+            if (!SettingsDocument.ProgramListFits(Items.Append(name)))
+            {
+                Message("settings.list.full");
+                NameBox.Focus();
+                return;
+            }
             Items.Add(name);
         }
-        else name = match;
+        EndEdit();
+        SelectRule(match ?? name);
+        if (match is not null) Message("settings.list.duplicate");
+    }
+
+    private void SelectRule(string name)
+    {
         List.SelectedItem = name;
         List.ScrollIntoView(name);
-        return true;
+        List.UpdateLayout();
+        (List.ItemContainerGenerator.ContainerFromItem(name) as ListBoxItem)?.Focus();
     }
 
-    private void AddName_Click(object sender, RoutedEventArgs e)
-    {
-        if (Add(NameBox.Text)) NameBox.Clear();
-    }
+    private void AddName_Click(object sender, RoutedEventArgs e) => Commit();
 
-    private void NameBox_KeyDown(object sender, KeyEventArgs e)
+    private void Editor_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter) return;
-        if (Add(NameBox.Text)) NameBox.Clear();
+        if (e.Key == Key.Escape) EndEdit();
+        else if (e.Key == Key.Enter && NameBox.IsKeyboardFocused) Commit();
+        else return;
         e.Handled = true;
     }
 
@@ -87,24 +140,50 @@ public partial class ProgramList : UserControl
             Filter = Loc.T("settings.list.dialog.filter"),
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         };
-        if (dialog.ShowDialog(Window.GetWindow(this)) == true) Add(Path.GetFileName(dialog.FileName));
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        // Show the exact scope before applying a name to all programs with that name.
+        NameBox.Text = Path.GetFileName(dialog.FileName);
+        NameBox.Focus();
+        NameBox.SelectAll();
     }
 
-    private void Remove_Click(object sender, RoutedEventArgs e) => RemoveSelected();
+    private void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string name }) RemoveRule(name);
+    }
 
     private void List_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key is Key.Delete or Key.Back) RemoveSelected();
+        if (e.Key is not (Key.Delete or Key.Back) || List.SelectedItem is not string name) return;
+        RemoveRule(name);
+        e.Handled = true;
     }
 
-    private void RemoveSelected()
+    private void RemoveRule(string name)
     {
-        if (Items is null || List.SelectedItem is not string name) return;
-        int index = List.SelectedIndex;
-        Items.Remove(name);
-        if (Items.Count > 0) List.SelectedIndex = Math.Min(index, Items.Count - 1);
+        if (Items is null) return;
+        int index = Items.IndexOf(name);
+        if (index < 0) return;
+        Message(null);
+        _removed = (name, index);
+        Items.RemoveAt(index);
+        if (Items.Count > 0) SelectRule(Items[Math.Min(index, Items.Count - 1)]);
+        else UndoButton.Focus();
     }
 
-    private void List_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        RemoveButton.IsEnabled = List.SelectedItem is not null;
+    private void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        if (Items is null || _removed is not { } last) return;
+        var match = Items.FirstOrDefault(x => x.Equals(last.Value, StringComparison.OrdinalIgnoreCase));
+        if (match is null && !SettingsDocument.ProgramListFits(Items.Append(last.Value)))
+        {
+            Message("settings.list.full");
+            return;
+        }
+        _removed = null;
+        if (match is null) Items.Insert(Math.Min(last.Index, Items.Count), last.Value);
+        UpdateEmpty();
+        Message(match is null ? null : "settings.list.duplicate");
+        SelectRule(match ?? last.Value);
+    }
 }

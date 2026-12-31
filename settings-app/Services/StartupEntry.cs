@@ -17,6 +17,10 @@ internal static class StartupParser
                string.Equals(value, $"\"{exe}\"", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool MatchesRun(string? command, string exe) =>
+        Matches(command, exe) ||
+        string.Equals(command?.Trim(), $"\"{exe}\" --background", StringComparison.OrdinalIgnoreCase);
+
     public static StartupEntry Parse(string xml, string exe, string? sid, string name)
     {
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";

@@ -10,13 +10,21 @@ namespace MacWin.Settings;
 /// this window moves nothing either - pages, menus and sliders change at once.</summary>
 internal static class Motion
 {
-    public static bool On => SystemParameters.ClientAreaAnimation;
+    internal static bool StaticReview { get; set; }
+    public static bool On => !StaticReview && SystemParameters.ClientAreaAnimation;
 }
 
 // Style timelines are frozen by WPF. Consult the live preference when sampling
 // the clock so a switch or checkbox always reaches the correct final state.
 public sealed class ControlTransition : DoubleAnimation
 {
+    public ControlTransition() { }
+
+    public ControlTransition(double to, Duration duration) : base(to, Motion.On ? duration : TimeSpan.Zero) { }
+
+    public ControlTransition(double from, double to, Duration duration)
+        : base(from, to, Motion.On ? duration : TimeSpan.Zero) { }
+
     protected override Freezable CreateInstanceCore() => new ControlTransition();
 
     protected override double GetCurrentValueCore(double origin, double destination, AnimationClock clock) =>

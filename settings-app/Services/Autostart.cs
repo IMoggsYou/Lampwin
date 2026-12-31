@@ -31,7 +31,7 @@ internal static class Autostart
         if (IsInstalled && QueryTaskXml() is string xml && TaskState(xml) == StartupEntry.Enabled)
             return true;
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return StartupParser.Matches(key?.GetValue(ValueName) as string, HostControl.HostExe);
+        return StartupParser.MatchesRun(key?.GetValue(ValueName) as string, HostControl.HostExe);
     }
 
     public static async Task<bool> SetAsync(bool enabled)
@@ -47,9 +47,9 @@ internal static class Autostart
             return ok;
         }
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (key.GetValue(ValueName) is { } existing && !StartupParser.Matches(existing as string, HostControl.HostExe))
+        if (key.GetValue(ValueName) is { } existing && !StartupParser.MatchesRun(existing as string, HostControl.HostExe))
             return !enabled;
-        if (enabled) key.SetValue(ValueName, $"\"{HostControl.HostExe}\"");
+        if (enabled) key.SetValue(ValueName, $"\"{HostControl.HostExe}\" --background");
         else key.DeleteValue(ValueName, throwOnMissingValue: false);
         return true;
     }
@@ -57,7 +57,7 @@ internal static class Autostart
     private static void DeleteRunValue()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
-        if (key is not null && StartupParser.Matches(key.GetValue(ValueName) as string, HostControl.HostExe))
+        if (key is not null && StartupParser.MatchesRun(key.GetValue(ValueName) as string, HostControl.HostExe))
             key.DeleteValue(ValueName, throwOnMissingValue: false);
     }
 
@@ -83,10 +83,25 @@ internal static class Autostart
 
     // The task is this user's: schtasks shows its principal as "PC\user", its logon
     // trigger as the SID.
-    private static StartupEntry TaskState(string taskXml)
+    // Setup runs the probe from a temporary directory on the original user's account.
+    // The target path, not this temporary executable, identifies the installed task.
+    internal static int SetupChoice(string target)
+    {
+        if (!Path.IsPathFullyQualified(target) || !IsUnderProgramFiles(target)) return 22;
+        string? xml = QueryTaskXml();
+        if (xml is null) return 22;
+        return TaskState(xml, target) switch
+        {
+            StartupEntry.Disabled => 20,
+            StartupEntry.Enabled => 21,
+            _ => 22,
+        };
+    }
+
+    private static StartupEntry TaskState(string taskXml, string? target = null)
     {
         using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
-        return StartupParser.Parse(taskXml, HostControl.HostExe, me.User?.Value, me.Name);
+        return StartupParser.Parse(taskXml, target ?? HostControl.HostExe, me.User?.Value, me.Name);
     }
 
     private static string? QueryTaskXml()

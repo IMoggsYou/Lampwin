@@ -13,8 +13,8 @@ public partial class IslandPage : UserControl
     public IslandPage()
     {
         InitializeComponent();
-        bool battery = IslandCapabilities.Battery, wireless = IslandCapabilities.Wireless,
-             cellular = IslandCapabilities.Cellular;
+        bool battery = App.Snapshot || IslandCapabilities.Battery, wireless = App.Snapshot || IslandCapabilities.Wireless,
+             cellular = App.Snapshot || IslandCapabilities.Cellular;
         BatteryRows.Visibility = battery ? Visibility.Visible : Visibility.Collapsed;
         AirplaneRow.Visibility = wireless ? Visibility.Visible : Visibility.Collapsed;
         MobileDataRow.Visibility = cellular ? Visibility.Visible : Visibility.Collapsed;

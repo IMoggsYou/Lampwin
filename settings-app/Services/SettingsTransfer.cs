@@ -76,6 +76,38 @@ public static class SettingsTransfer
         return result;
     }
 
+    // Compare the validated overlay, including the individual keys shared by several pages.
+    public static string[] ChangedPages(JsonObject current, JsonObject next)
+    {
+        var changed = new HashSet<string>();
+        foreach (var (key, _) in Portable)
+        {
+            if (JsonNode.DeepEquals(current[key], next[key])) continue;
+            if (key == "genie" && next[key] is JsonObject genie)
+            {
+                var old = current[key] as JsonObject;
+                foreach (var (name, value) in genie)
+                {
+                    if (JsonNode.DeepEquals(old?[name], value)) continue;
+                    changed.Add(name switch
+                    {
+                        "cornerRadius" or "cornerSmoothing" or "windowBorders" => "corners",
+                        "excludedPrograms" => "exclusions",
+                        _ => "animations",
+                    });
+                }
+            }
+            else changed.Add(key switch
+            {
+                "desktop" or "appearance" => "desktop",
+                "island" or "widgets" => key,
+                "noInject" => "exclusions",
+                _ => "general",
+            });
+        }
+        return SettingsSearch.Pages.Where(changed.Contains).ToArray();
+    }
+
     private static void Overlay(JsonObject target, JsonObject patch)
     {
         foreach (var (key, value) in patch)

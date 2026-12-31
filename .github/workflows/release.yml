@@ -158,7 +158,7 @@ jobs:
               echo "This installer has no Windows Authenticode signature."
             fi
             echo
-            echo "[Screenshots](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#screenshots) · [Compatibility](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/COMPATIBILITY.md) · [Polski](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.pl.md)"
+            echo "[Screenshots](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#screenshots) · [Compatibility](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/COMPATIBILITY.md) · [Installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#install)"
           } >> notes.md
 
       - name: Publish

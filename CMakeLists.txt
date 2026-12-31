@@ -27,7 +27,7 @@ endif()
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
                         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A00000C)
 # Test build: its own shared-object names and log (see src/common/names.h).
-option(MACWIN_DEV_NAMES "Test build that shares no objects with an installed MacWin" OFF)
+option(MACWIN_DEV_NAMES "Test build with separate IPC names and an exclusive desktop owner" OFF)
 if(MACWIN_DEV_NAMES)
   # Test builds also get the hook DLL's OutputDebugString messages (DebugView).
   add_compile_definitions(MACWIN_DEV_NAMES MACWIN_DEBUG_LOG)
@@ -146,7 +146,7 @@ if(MACWIN_BITS EQUAL 64)
   if(MACWIN_DOTNET)
     add_custom_target(MacWinSettings ALL
       COMMAND ${MACWIN_DOTNET} publish ${CMAKE_SOURCE_DIR}/settings-app/MacWin.Settings.csproj
-              -c Release -o ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} --nologo -v q
+              -c Release -o ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} -p:MacWinDevNames=${MACWIN_DEV_NAMES} --nologo -v q
       WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/settings-app
       COMMENT "Building MacWin.Settings (WPF)"
       VERBATIM)
@@ -154,7 +154,7 @@ if(MACWIN_BITS EQUAL 64)
 
   # Installer (Inno Setup 6): cmake --build --preset x64 --target MacWinSetup
   find_program(MACWIN_ISCC NAMES iscc ISCC PATHS "C:/Program Files (x86)/Inno Setup 6")
-  if(MACWIN_ISCC)
+  if(MACWIN_ISCC AND NOT MACWIN_DEV_NAMES)
     add_custom_target(MacWinSetup
       # The installer ships the 32-bit files too: (re)build the x86 preset first.
       COMMAND ${CMAKE_COMMAND} --preset x86
@@ -223,6 +223,7 @@ if(MACWIN_BITS EQUAL 64)
   set_target_properties(MacWinShowTiming PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME setup-contract COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/setup_contract_test.py)
     add_test(NAME switch-trace COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/switch_trace_test.py)
     add_test(NAME documentation COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/ci/check-docs.py)
   endif()
@@ -247,9 +248,9 @@ if(MACWIN_BITS EQUAL 64)
                COMMAND ${MACWIN_FXC} /nologo /T ${target} /E ${entry} /O3
                        /Fo ${CMAKE_BINARY_DIR}/shaders/${entry}.cso ${CMAKE_SOURCE_DIR}/src/host/render/genie.hlsl)
     endforeach()
-    add_executable(MacWinShaderTests tests/shader_readback.cpp)
+    add_executable(MacWinShaderTests tests/shader_readback.cpp src/host/render/genie_effect.cpp)
     target_include_directories(MacWinShaderTests PRIVATE src)
-    target_link_libraries(MacWinShaderTests PRIVATE d3d11)
+    target_link_libraries(MacWinShaderTests PRIVATE d3d11 shcore)
     set_target_properties(MacWinShaderTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME shader.readback COMMAND MacWinShaderTests)
     set_tests_properties(shader.FullscreenVS shader.PrepPS shader.GenieVS shader.ClassicVS
@@ -266,7 +267,7 @@ if(MACWIN_BITS EQUAL 64)
   if(MACWIN_DOTNET)
     add_custom_target(MacWinSettingsTests ALL
       COMMAND ${MACWIN_DOTNET} build ${CMAKE_SOURCE_DIR}/tests/settings/MacWin.Settings.Tests.csproj
-              -c Release -o ${CMAKE_BINARY_DIR}/tests/settings --nologo -v q
+              -c Release -o ${CMAKE_BINARY_DIR}/tests/settings -p:MacWinDevNames=${MACWIN_DEV_NAMES} --nologo -v q
       COMMENT "Building the settings app tests"
       VERBATIM)
     add_test(NAME settings COMMAND ${CMAKE_BINARY_DIR}/tests/settings/MacWin.Settings.Tests.exe ${CMAKE_SOURCE_DIR})

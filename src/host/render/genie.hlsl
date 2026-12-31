@@ -3,17 +3,13 @@
 // Portions ported from the Windhawk mod "MacOS Minimize Animation" (MIT, Abdullah Masood
 // and Potassiumuncher); see THIRD_PARTY_NOTICES.md.
 
-// MacWin genie renderer. The genie styles come from the "MacOS Minimize Animation"
-// Windhawk mod (MIT): the modern lamp curve is Potassiumuncher's CalculateLampVertexMacOS,
-// the classic one the mod's original strip warp; the scale effect is MacWin's own. All
-// are evaluated per vertex on the GPU instead of building ~1200 path geometries (or a
-// per-scanline copy) per frame on the CPU. The window's shadow is a second pass over a
-// grid that reaches past the window, warped by the same curve.
+// A single sheet bends into the dock. The window and its soft shadow use
+// the same mapping, with extra rows outside the source for shadow falloff.
 
 cbuffer GenieCB : register(b0)
 {
     float4 gWin;      // window rect: x, y, width, height (screen px)
-    float4 gIcon;     // modern: taskbar icon rect x, y, width, height (screen px)
+    float4 gIcon;     // modern: dock centre x, y, width, 1 for a vertical taskbar
                       // classic: dock x, dock y, neck width, 1 = dock above the window
                       // scale: the rect the window ends in
                       // shatter: columns, rows, seed (the cracks differ every time),
@@ -25,7 +21,7 @@ cbuffer GenieCB : register(b0)
     float4 gShadow;   // x = how far the grid reaches past the window (snapshot px; 0 for
                       // the window itself), y, z = broad shadow sigma, offset (snapshot px)
     float4 gShadow2;  // x, y = contact shadow sigma, offset (snapshot px), z, w = opacities
-    float4 gPieces;   // shatter: x, y = where the glass breaks first (window uv)
+    float4 gEffect;   // modern: tail, lead, bend, reach. Shatter: impact uv.
 };
 
 cbuffer PrepCB : register(b1)
@@ -39,32 +35,6 @@ SamplerState gSampler : register(s0);
 
 static const float PI = 3.14159265;
 static const float CLASSIC_SPREAD = 0.65;   // rows nearest the dock lead the morph
-
-// Maps a mesh vertex (tx, ty in 0..1) at progress p to its warped screen position.
-float2 LampVertexMacOS(float tx, float ty, float p)
-{
-    float split = 0.3;
-    float k = (p <= split) ? (p / split) : 1.0;
-    float j = (p > split) ? ((p - split) / (1.0 - split)) : 0.0;
-
-    float expandHeight = (gIcon.y - gWin.y - gWin.w);
-    float fullHeight = (gIcon.y - gWin.y) - (expandHeight * (1.0 - k));
-    float height = fullHeight - (j * fullHeight);
-    float safeFull = (abs(fullHeight) < 0.001) ? 0.001 : fullHeight;
-
-    float y = ty * height;
-    float x = tx * gIcon.z
-            + tx * (gWin.z - gIcon.z) * (1.0 - j) * (1.0 - ty)
-            + tx * (gWin.z - gIcon.z) * (1.0 - k) * ty;
-
-    float offsetX = (gIcon.x - gWin.x) * (y / (fullHeight + 0.1)) * k + (gIcon.x - gWin.x) * j;
-    float offsetY = gIcon.y - gWin.y - height - (expandHeight * (1.0 - k));
-
-    float effectX = sin(((height - y) / safeFull) * 2.0 * PI + PI)
-                  * (gWin.x + gWin.z * tx - (gIcon.x + gIcon.z * tx)) / 7.0 * k;
-
-    return float2(gWin.x + x + offsetX + effectX, gWin.y + y + offsetY);
-}
 
 struct GenieVSOut
 {
@@ -113,9 +83,34 @@ GenieVSOut Output(float2 s, float2 su, float2 sv, float2 uv)
 GenieVSOut GenieVS(uint id : SV_VertexID)
 {
     float2 uv = GridUV(id);
-    float t = gParams.x;
-    return Output(LampVertexMacOS(uv.x, uv.y, t), LampVertexMacOS(uv.x + GRAD_STEP, uv.y, t),
-                  LampVertexMacOS(uv.x, uv.y + GRAD_STEP, t), uv);
+    // Work in dock coordinates. The far edge carries the window while the
+    // near edge reaches for the icon. Mirroring the row keeps the UVs upright.
+    bool side = gIcon.w > 0.5;
+    float2 grid = side ? uv.yx : uv;
+    float4 win = side ? gWin.yxwz : gWin;
+    float2 dock = side ? gIcon.yx : gIcon.xy;
+    float2 source = win.xy + grid * win.zw;
+    bool above = dock.y < win.y + win.w * 0.5;
+    float row = saturate(above ? 1.0 - grid.y : grid.y);
+    float q = row + gEffect.z * row * (1.0 - row);
+    float fold = gEffect.x + gEffect.y * q * q * q * (q * (6.0 * q - 15.0) + 10.0);
+    float mouth = dock.x + (grid.x - 0.5) * gIcon.z;
+    float2 warped = float2(lerp(source.x, mouth, fold), lerp(source.y, dock.y, gEffect.x) + row * gEffect.w);
+
+    // Invert the triangular Jacobian analytically. Differencing positions in
+    // screen pixels loses precision near the narrow end on large desktops.
+    float edge = q * (1.0 - q);
+    float slope = gEffect.y * 30.0 * edge * edge * (1.0 + gEffect.z * (1.0 - 2.0 * row));
+    float shear = (mouth - source.x) * (above ? -slope : slope);
+    float invW = rcp(max(0.001, lerp(win.z, gIcon.z, fold)));
+    float invH = rcp(max(0.001, win.w * (1.0 - gEffect.x) + abs(gEffect.w)));
+    float4 grad = float4(invW, 0.0, -shear * invW * invH, invH);
+    float2 c = ((side ? warped.yx : warped) - gCanvas.xy) / gCanvas.zw;
+    GenieVSOut o;
+    o.pos = float4(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    o.grad = side ? grad.wzyx : grad;
+    return o;
 }
 
 // Scale: the window shrinks into its end rect (gIcon). The size leads and both settle
@@ -166,13 +161,14 @@ GenieVSOut ClassicVS(uint id : SV_VertexID)
 // Signed distance (snapshot px, < 0 inside) to the window's shape: a superellipse
 // |x|^n + |y|^n = 1 spanning gTex.z px from each corner (see common/corner_shape.h).
 // n = 2 is Windows 11's circular corner; larger n gives the smoothed macOS squircle.
-float WindowDistance(float2 uv)
+float WindowDistance(float2 uv, out float2 normal)
 {
     float2 halfSize = gTex.xy * 0.5;
-    float2 qe = abs(uv * gTex.xy - halfSize) - halfSize;   // <= 0 inside the window
+    float2 offset = uv * gTex.xy - halfSize;
+    float2 qe = abs(offset) - halfSize;   // <= 0 inside the window
     float p = gTex.z;
     float2 k = max(qe + p, 0.0);                           // depth into a corner box
-    if (p > 0.0 && (k.x > 0.0 || k.y > 0.0))
+    if (p > 0.0 && k.x > 0.0 && k.y > 0.0)
     {
         // Distance to the curve, to first order: (m - 1) / |grad m|, m = ||k / p||_n.
         float n = gTex.w;
@@ -180,9 +176,36 @@ float WindowDistance(float2 uv)
         float2 kp = pow(kn, n);
         float m = pow(kp.x + kp.y, 1.0 / n);
         float2 grad = (kp / max(kn, 1e-6)) / max(pow(m, n - 1.0), 1e-6);
-        return (m - 1.0) * p / max(length(grad), 1e-3);
+        float norm = max(length(grad), 1e-3);
+        normal = sign(offset) * grad / norm;
+        return (m - 1.0) * p / norm;
     }
+    normal = qe.x > qe.y ? float2(sign(offset.x), 0.0) : float2(0.0, sign(offset.y));
     return max(qe.x, qe.y);
+}
+
+// Project the screen pixel onto the local edge normal. A compressed
+// or sheared row should soften across the edge, never along it.
+float EdgeCoverage(float d, float2 slope)
+{
+    float2 span = abs(slope);
+    float a = max(max(span.x, span.y), 1e-5);
+    float b = min(span.x, span.y);
+    float reach = 0.5 * (a + b);
+    if (d >= reach) return 0.0;
+    if (d <= -reach) return 1.0;
+    if (abs(d) <= 0.5 * (a - b)) return 0.5 - d / a;
+    float tail = reach - abs(d);
+    float area = tail * tail / max(2.0 * a * b, 1e-12);
+    return d < 0.0 ? 1.0 - area : area;
+}
+
+float WarpedCoverage(GenieVSOut i)
+{
+    float2 normal;
+    float d = WindowDistance(i.uv, normal);
+    float2 n = normal * gTex.xy;
+    return EdgeCoverage(d, float2(dot(n, i.grad.xy), dot(n, i.grad.zw)));
 }
 
 // Premultiplied snapshot (mipmapped, anisotropic) cut to the window's shape.
@@ -191,9 +214,9 @@ float4 WindowColor(float2 uv)
     float4 c = gSnapshot.Sample(gSampler, uv);
     if (gTex.z > 0.0)
     {
-        float d = WindowDistance(uv);
-        float aa = max(fwidth(d), 0.001);
-        c *= saturate(0.5 - d / aa);
+        float2 normal;
+        float d = WindowDistance(uv, normal);
+        c *= EdgeCoverage(d, float2(ddx(d), ddy(d)));
     }
     return c;
 }
@@ -202,12 +225,7 @@ float4 WindowColor(float2 uv)
 float4 GeniePS(GenieVSOut i) : SV_Target
 {
     float4 c = gSnapshot.SampleGrad(gSampler, i.uv, i.grad.xy, i.grad.zw);
-    if (gTex.z > 0.0)
-    {
-        // The anti-aliased edge is one screen pixel wide: that many snapshot px.
-        float aa = max(max(length(i.grad.xy * gTex.xy), length(i.grad.zw * gTex.xy)), 0.001);
-        c *= saturate(0.5 - WindowDistance(i.uv) / aa);
-    }
+    if (gTex.z > 0.0) c *= WarpedCoverage(i);
     return c * gParams.w;
 }
 
@@ -289,7 +307,7 @@ ShardVSOut ShatterVS(uint id : SV_VertexID)
     float2 uv = corner == 0 ? a : (corner == 1 ? b : d);
     float2 centre = (a + b + d) / 3.0;
 
-    float2 impact = gPieces.xy;
+    float2 impact = gEffect.xy;
     float2 rel = (centre - impact) * gWin.zw;                     // px from where it broke
     float2 far = max(impact, 1.0 - impact) * gWin.zw;             // to the farthest corner
     float reach = saturate(length(rel) / max(length(far), 1.0));  // 0 impact .. 1 far corner
@@ -387,7 +405,7 @@ float4 ShadowPS(GenieVSOut i) : SV_Target
     float2 halfSize = gTex.xy * 0.5;
     float2 p = i.uv * gTex.xy - halfSize;
     float r = min(gParams.y, min(halfSize.x, halfSize.y));
-    float cover = saturate(0.5 - WindowDistance(i.uv));
+    float cover = WarpedCoverage(i);
     float s1 = gShadow2.z * 0.5 * Erfc(RoundRectDistance(p - float2(0.0, gShadow.z), halfSize, r) / (gShadow.y * 1.41421356));
     float s2 = gShadow2.w * 0.5 * Erfc(RoundRectDistance(p - float2(0.0, gShadow2.y), halfSize, r) / (gShadow2.x * 1.41421356));
     float a = (1.0 - (1.0 - s1) * (1.0 - s2)) * (1.0 - cover);

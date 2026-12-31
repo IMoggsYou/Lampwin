@@ -30,7 +30,12 @@ public partial class ExclusionsPage : UserControl
     private void NoInject_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateRestore();
 
     // Only while one of the protected games is missing from the list.
-    private void UpdateRestore() => RestoreDefaults.IsEnabled = _model is not null && Missing(_model).Any();
+    private void UpdateRestore()
+    {
+        int count = _model is null ? 0 : Missing(_model).Count();
+        RestoreDefaults.IsEnabled = count > 0;
+        RestoreDefaults.Content = Loc.T("settings.exclusions.noInject.restore") + (count > 0 ? $" ({count})" : "");
+    }
 
     private static IEnumerable<string> Missing(SettingsModel model) =>
         SettingsStore.DefaultNoInject.Where(d => !model.NoInject.Contains(d, StringComparer.OrdinalIgnoreCase));

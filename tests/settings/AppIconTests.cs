@@ -155,12 +155,126 @@ internal static class AppIconTests
                 Add("set.json", """{"Version":1,"Apps":{"Discord.exe":"Discord","spotify.exe":"Spotify","..\\x.exe":"Discord","notes.txt":"Discord"}}""");
             }
             string folder = Path.Combine(temp, "set");
-            var apps = AppIconStore.ExtractSet(set, folder);
+            var apps = AppIconStore.ExtractSet(set, folder, requireComplete: false);
+            try
+            {
+                AppIconStore.ExtractSet(set, Path.Combine(temp, "incomplete"));
+                check(false, "incomplete set must not replace assignments");
+            }
+            catch (InvalidDataException) { }
             check(apps.Count == 1 && apps.GetValueOrDefault("discord.exe") == "Discord", $"choices: {string.Join(", ", apps)}");
             var files = Directory.GetFiles(folder).Select(Path.GetFileName).ToList();
-            check(files.SequenceEqual(["Discord.ico", "evil.ico"]) || files.SequenceEqual(["Discord.ico"]), $"files: {string.Join(", ", files)}");
+            check(files.SequenceEqual(["Discord.ico"]), $"files: {string.Join(", ", files)}");
             check(!File.Exists(Path.Combine(temp, "evil.ico")) && !File.Exists(Path.Combine(folder, "..", "..", "evil.ico")), "nothing outside");
         });
+
+        run("IconSetReview", () =>
+        {
+            var previous = Enumerable.Range(0, 500).ToDictionary(i => $"tool{i}.exe", i => $"old{i}");
+            var next = Enumerable.Range(1, 500).ToDictionary(i => $"Tool{i}.exe", i => i < 250 ? $"OLD{i}" : $"new{i}");
+            var changes = IconSetPlan.Compare(previous, next);
+            check(changes.Length == 252 && changes.Single(c => c.Before is null).Program == "Tool500.exe" &&
+                  changes.Single(c => c.After is null).Program == "tool0.exe", "500 assignments including case and restoration");
+        });
+
+        run("IconBatchRollback", () => Sta(() =>
+        {
+            string root = Path.Combine(temp, "icon-batch");
+            string library = Directory.CreateDirectory(Path.Combine(root, "library")).FullName;
+            string apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
+            string exe = Path.GetFileName(Environment.ProcessPath!).ToLowerInvariant();
+            string assigned = Path.Combine(apps, Path.GetFileNameWithoutExtension(exe) + ".ico");
+            string journal = Path.Combine(root, "shortcuts.json");
+            string linkPath = Path.Combine(root, "app.lnk");
+            string original = Path.Combine(root, "old icon.dll") + ",7";
+            ShellLink.CreateFixture(linkPath, original);
+            string LinkIcon()
+            {
+                using var link = ShellLink.Open(linkPath);
+                return link.IconLocation;
+            }
+            string input = Path.Combine(root, "set.macwinicons");
+            string old = Path.Combine(library, "Paper.ico");
+            string preview = Path.Combine(library, "Paper.png");
+            File.WriteAllText(old, "old ico");
+            File.WriteAllText(preview, "old preview");
+            File.WriteAllText(assigned, "old app icon");
+            using (var zip = System.IO.Compression.ZipFile.Open(input, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using (var icon = zip.CreateEntry("icons/Paper.ico").Open()) icon.Write(Png(64, 4));
+                using var file = zip.CreateEntry("set.json").Open();
+                System.Text.Json.JsonSerializer.Serialize(file, new AppIconStore.SetFile(1, new() { [exe] = "Paper" }));
+            }
+            using var plan = IconSetPlan.Prepare(input, new Dictionary<string, string> { [exe] = "Stone" }, library);
+            check(plan.Replaced.SequenceEqual(["Paper"]) && plan.Changes.Single().Before == "Stone" &&
+                  File.ReadAllText(old) == "old ico", "review leaves library untouched");
+            File.Delete(input);   // The reviewed copy is the one installed.
+            void Apply(Func<bool> save) => plan.Apply(library, apps, journal, [linkPath], true, save);
+            void Intact() => check(File.ReadAllText(old) == "old ico" && File.ReadAllText(preview) == "old preview" &&
+                File.ReadAllText(assigned) == "old app icon" && !File.Exists(journal) && LinkIcon() == original,
+                "original library, shortcut, journal and program restored");
+            using (File.Open(assigned, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { Apply(() => true); check(false, "locked app icon"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            Intact();
+            bool reachedSave = false;
+            try { Apply(() => { reachedSave = true; return false; }); check(false, "settings failure must undo edits"); }
+            catch (IOException) { }
+            check(reachedSave, "settings save reached after changing the shortcut");
+            Intact();
+            Apply(() => true);
+            check(LinkIcon() == assigned + ",0" && AppIconStore.LoadBackups(journal)[linkPath] == original &&
+                File.ReadAllBytes(assigned).SequenceEqual(File.ReadAllBytes(old)), "approved retry updates files and shortcut");
+            check(!Directory.EnumerateFiles(root, "*.bak", SearchOption.AllDirectories).Any(), "committed backups removed");
+
+            // Replacing a profile with no assignments should restore the exact original shortcut.
+            using (var zip = System.IO.Compression.ZipFile.Open(input, System.IO.Compression.ZipArchiveMode.Create))
+            using (var file = zip.CreateEntry("set.json").Open())
+                System.Text.Json.JsonSerializer.Serialize(file, new AppIconStore.SetFile(1, new()));
+            using var reset = IconSetPlan.Prepare(input, plan.Apps, library);
+            try
+            {
+                reset.Apply(library, apps, journal, [linkPath], true, () => false);
+                check(false, "refused removal must throw");
+            }
+            catch (IOException) { }
+            check(File.Exists(assigned) && LinkIcon() == assigned + ",0" &&
+                AppIconStore.LoadBackups(journal)[linkPath] == original, "removal can be undone");
+            reset.Apply(library, apps, journal, [linkPath], true, () => true);
+            check(!File.Exists(assigned) && File.Exists(old) && LinkIcon() == original &&
+                AppIconStore.LoadBackups(journal).Count == 0, "return to exact original without deleting library");
+        }));
+
+        run("IconPairAndConcurrentEdit", () => Sta(() =>
+        {
+            string root = Directory.CreateDirectory(Path.Combine(temp, "pair")).FullName;
+            string source = Path.Combine(root, "tile.png");
+            string ico = Path.Combine(root, "out.ico");
+            string preview = Path.Combine(root, "out.png");
+            File.WriteAllBytes(source, Png(64, 3));
+            File.WriteAllText(ico, "existing icon");
+            File.WriteAllText(preview, "existing preview");
+            using (File.Open(preview, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { IconImport.Convert(source, ico, preview); check(false, "locked preview"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            check(File.ReadAllText(ico) == "existing icon" && File.ReadAllText(preview) == "existing preview",
+                  "both original files survive a rejected preview");
+            try
+            {
+                using var batch = new IconFileBatch();
+                batch.Copy(source, ico);
+                File.WriteAllText(ico, "concurrent edit");
+                File.SetLastWriteTimeUtc(ico, DateTime.UtcNow.AddMinutes(2));
+            }
+            catch (IconRecoveryException) { }
+            check(File.ReadAllText(ico) == "concurrent edit" &&
+                  File.ReadAllText(Directory.GetFiles(root, "*.bak").Single()) == "existing icon",
+                  "a new edit is preserved and the original backup retained");
+        }));
 
         run("IcnsBecomesIco", () => Sta(() =>
         {

@@ -11,21 +11,26 @@ public partial class AboutPage : UserControl
     public AboutPage()
     {
         InitializeComponent();
-        VersionText.Text = Loc.F("settings.about.version", Project.Version);
+        VersionText.Text = BuildChannel.Caption(Loc.F("settings.about.version", Project.Version));
         AuthorText.Content = Loc.F("settings.about.author", Project.Author);
     }
 
-    private void Author_Click(object sender, RoutedEventArgs e) => HostControl.OpenUrl(Project.AuthorUrl);
+    private void Author_Click(object sender, RoutedEventArgs e) => Check(HostControl.OpenUrl(Project.AuthorUrl));
 
-    private void Repo_Click(object sender, RoutedEventArgs e) => HostControl.OpenUrl(Project.RepoUrl);
+    private void Repo_Click(object sender, RoutedEventArgs e) => Check(HostControl.OpenUrl(Project.RepoUrl));
 
-    private void Changelog_Click(object sender, RoutedEventArgs e) => HostControl.OpenUrl(Project.ChangelogUrl);
+    private void Changelog_Click(object sender, RoutedEventArgs e) => Check(HostControl.OpenUrl(Project.ChangelogUrl));
 
-    private void Issues_Click(object sender, RoutedEventArgs e) => HostControl.OpenUrl(Project.IssuesUrl);
+    private void Issues_Click(object sender, RoutedEventArgs e) => Check(HostControl.OpenUrl(Project.IssuesUrl));
 
-    private void License_Click(object sender, RoutedEventArgs e) => HostControl.OpenUrl(Project.LicenseUrl);
+    private void License_Click(object sender, RoutedEventArgs e) => Check(HostControl.OpenUrl(Project.LicenseUrl));
 
-    private void OpenLog_Click(object sender, RoutedEventArgs e) => HostControl.Open(HostControl.LogPath);
+    private void OpenLog_Click(object sender, RoutedEventArgs e) => Check(HostControl.Open(HostControl.LogPath));
 
-    private void OpenFolder_Click(object sender, RoutedEventArgs e) => HostControl.Open(SettingsStore.Folder);
+    private void OpenFolder_Click(object sender, RoutedEventArgs e) => Check(HostControl.Open(SettingsStore.Folder));
+
+    private void Check(bool success)
+    {
+        if (!success && Window.GetWindow(this) is MainWindow window) window.ShowOperationFailure();
+    }
 }

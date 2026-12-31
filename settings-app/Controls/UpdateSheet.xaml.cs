@@ -3,7 +3,6 @@
 
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -19,13 +18,15 @@ public partial class UpdateSheet : UserControl
 {
     private const int SummaryItems = 4;
     private const double MaxNotesHeight = 320;
-    private static readonly TimeSpan Fold = TimeSpan.FromMilliseconds(340);
+    private static readonly TimeSpan Fold = TimeSpan.FromMilliseconds(200);
 
     private UpdateState? _update;
     private double _summaryHeight;
 
     /// <summary>The sheet went away: true when the user chose to update.</summary>
     public event Action<bool>? Finished;
+
+    private IInputElement? _focusBefore;
 
     public bool IsOpen { get; private set; }
 
@@ -47,22 +48,19 @@ public partial class UpdateSheet : UserControl
         NotesToggle.Visibility = notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         NotesToggle.IsChecked = false;
         NotesToggle.Content = Loc.T("settings.update.showNotes");
-        SummaryBox.BeginAnimation(HeightProperty, null);
-        NotesBox.BeginAnimation(HeightProperty, null);
-        NotesBox.BeginAnimation(OpacityProperty, null);
+        SetNotesHeight(double.NaN, 0, 0);
         DontShow.IsChecked = false;
 
+        _focusBefore = Keyboard.FocusedElement;
+        Sheet.IsEnabled = true;
+        Body.ScrollToTop();
         IsOpen = true;
         Visibility = Visibility.Visible;
-        var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Theme.IsDark ? 0.38 : 0.18, TimeSpan.FromMilliseconds(240)));
-        Sheet.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
-        SheetShift.BeginAnimation(TranslateTransform.YProperty,
-                                  new DoubleAnimation(-30, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-        var grow = new DoubleAnimation(0.96, 1, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease };
-        SheetScale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-        SheetScale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => InstallButton.Focus());
+        SheetMotion.Open(Dim, Sheet, SheetShift, SheetScale);
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (IsOpen && !App.Snapshot && Window.GetWindow(this)?.IsActive == true) LaterButton.Focus();
+        });
     }
 
     /// <summary>Opens the full changelog (also for --snapshot).</summary>
@@ -72,20 +70,15 @@ public partial class UpdateSheet : UserControl
     {
         if (!IsOpen) return;
         IsOpen = false;
-        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-        var duration = TimeSpan.FromMilliseconds(200);
-        var fade = new DoubleAnimation(0, duration);
-        fade.Completed += (_, _) =>
+        Sheet.IsEnabled = false;
+        SheetMotion.Close(Dim, Sheet, SheetShift, SheetScale, () =>
         {
-            if (!IsOpen) Visibility = Visibility.Collapsed;
-        };
-        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, duration));
-        Sheet.BeginAnimation(OpacityProperty, fade);
-        SheetShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-20, duration) { EasingFunction = ease });
-        var shrink = new DoubleAnimation(0.97, duration) { EasingFunction = ease };
-        SheetScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
-        SheetScale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink);
-        Finished?.Invoke(install);
+            if (IsOpen) return;
+            Visibility = Visibility.Collapsed;
+            if (!App.Snapshot && Window.GetWindow(this)?.IsActive == true) _focusBefore?.Focus();
+            _focusBefore = null;
+            Finished?.Invoke(install);
+        });
     }
 
     private void FillSummary(ReleaseNotes notes)
@@ -174,29 +167,61 @@ public partial class UpdateSheet : UserControl
         if (open)
         {
             UpdateLayout();
-            _summaryHeight = SummaryBox.ActualHeight;
+            if (!SummaryBox.HasAnimatedProperties || _summaryHeight <= 0)
+                _summaryHeight = SummaryBox.ActualHeight;
             double width = Math.Max(1, NotesScroller.ActualWidth > 0 ? NotesScroller.ActualWidth : Sheet.Width - 46);
             NotesList.Measure(new Size(width, double.PositiveInfinity));
             double natural = NotesList.DesiredSize.Height + NotesBox.Padding.Top + 2;
-            double room = ActualHeight - Sheet.Margin.Top - 24 - (Sheet.ActualHeight - _summaryHeight);
+            double room = ActualHeight - Sheet.Margin.Top - Sheet.Margin.Bottom - (Sheet.ActualHeight - _summaryHeight);
             double target = Math.Min(natural, Math.Min(MaxNotesHeight, Math.Max(room, 120)));
-            SummaryBox.BeginAnimation(HeightProperty, new DoubleAnimation(_summaryHeight, 0, Fold) { EasingFunction = ease });
-            NotesBox.BeginAnimation(HeightProperty, new DoubleAnimation(0, target, Fold) { EasingFunction = ease });
-            NotesBox.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(260)));
+            if (!Motion.On)
+            {
+                SetNotesHeight(0, target, 1);
+                NotesScroller.ScrollToTop();
+                return;
+            }
+            NotesBox.Visibility = Visibility.Visible;
+            var fold = new ControlTransition(SummaryBox.ActualHeight, 0, Fold) { EasingFunction = ease };
+            fold.Completed += (_, _) =>
+            {
+                if (NotesToggle.IsChecked == true) SummaryBox.Visibility = Visibility.Collapsed;
+            };
+            SummaryBox.BeginAnimation(HeightProperty, fold);
+            NotesBox.BeginAnimation(HeightProperty, new ControlTransition(NotesBox.ActualHeight, target, Fold) { EasingFunction = ease });
+            NotesBox.BeginAnimation(OpacityProperty, new ControlTransition(1, TimeSpan.FromMilliseconds(165)));
             NotesScroller.ScrollToTop();
         }
         else
         {
-            var back = new DoubleAnimation(0, _summaryHeight, Fold) { EasingFunction = ease };
+            if (!Motion.On)
+            {
+                SetNotesHeight(double.NaN, 0, 0);
+                return;
+            }
+            double start = SummaryBox.Visibility == Visibility.Collapsed ? 0 : SummaryBox.ActualHeight;
+            SummaryBox.Visibility = Visibility.Visible;
+            var back = new ControlTransition(start, _summaryHeight, Fold) { EasingFunction = ease };
             // Back to its own height once there (the texts may change with the language).
             back.Completed += (_, _) =>
             {
-                if (NotesToggle.IsChecked != true) SummaryBox.BeginAnimation(HeightProperty, null);
+                if (NotesToggle.IsChecked != true) SetNotesHeight(double.NaN, 0, 0);
             };
             SummaryBox.BeginAnimation(HeightProperty, back);
-            NotesBox.BeginAnimation(HeightProperty, new DoubleAnimation(0, Fold) { EasingFunction = ease });
-            NotesBox.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(200)));
+            NotesBox.BeginAnimation(HeightProperty, new ControlTransition(0, Fold) { EasingFunction = ease });
+            NotesBox.BeginAnimation(OpacityProperty, new ControlTransition(0, TimeSpan.FromMilliseconds(200)));
         }
+    }
+
+    private void SetNotesHeight(double summary, double notes, double opacity)
+    {
+        SummaryBox.BeginAnimation(HeightProperty, null);
+        NotesBox.BeginAnimation(HeightProperty, null);
+        NotesBox.BeginAnimation(OpacityProperty, null);
+        SummaryBox.Visibility = summary == 0 ? Visibility.Collapsed : Visibility.Visible;
+        NotesBox.Visibility = notes == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SummaryBox.Height = summary;
+        NotesBox.Height = notes;
+        NotesBox.Opacity = opacity;
     }
 
     private void Sheet_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -205,11 +230,6 @@ public partial class UpdateSheet : UserControl
         if (e.Key == Key.Escape)
         {
             Close(false);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Enter && Keyboard.FocusedElement is not ButtonBase)
-        {
-            Close(true);
             e.Handled = true;
         }
     }

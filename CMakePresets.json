@@ -26,6 +26,16 @@
       }
     },
     {
+      "name": "x86-dev",
+      "inherits": "x86",
+      "displayName": "x86 test helper for x64-dev",
+      "binaryDir": "${sourceDir}/build/x86-dev",
+      "cacheVariables": {
+        "MACWIN_DEV_NAMES": "ON",
+        "MACWIN_BIN_DIR": "${sourceDir}/build/x64-dev/bin"
+      }
+    },
+    {
       "name": "x86",
       "displayName": "x86 – 32-bit hook DLL and helper (llvm-mingw, Release)",
       "generator": "Ninja",
@@ -50,6 +60,10 @@
     {
       "name": "x64-dev",
       "configurePreset": "x64-dev"
+    },
+    {
+      "name": "x86-dev",
+      "configurePreset": "x86-dev"
     },
     {
       "name": "x86",

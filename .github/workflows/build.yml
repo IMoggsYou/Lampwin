@@ -128,7 +128,7 @@ jobs:
       - name: Snapshots (settings window, widgets, island)
         timeout-minutes: 10
         shell: pwsh
-        run: ./tools/check-snapshots.ps1 -ScaleMatrix -Media:($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch')
+        run: ./tools/check-snapshots.ps1 -Review -ScaleMatrix -Media:($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch')
 
       - name: Upload snapshots
         if: success() || failure()

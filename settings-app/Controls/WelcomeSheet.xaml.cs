@@ -4,8 +4,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace MacWin.Settings.Controls;
 
@@ -17,48 +15,57 @@ public partial class WelcomeSheet : UserControl
 {
     /// <summary>The sheet went away (the choice is in the model by then).</summary>
     public event Action? Finished;
+    internal Func<Action<SettingsModel>, bool>? TrySave { get; set; }
+    private bool _closing;
+
+    private IInputElement? _focusBefore;
 
     public bool IsOpen { get; private set; }
 
     public WelcomeSheet()
     {
         InitializeComponent();
+        KeepChoice.Checked += (_, _) => AddWidgets.IsChecked = false;
     }
 
     public void Show()
     {
+        _focusBefore = Keyboard.FocusedElement;
+        _closing = false;
+        Sheet.IsEnabled = true;
+        SaveError.Visibility = Visibility.Collapsed;
+        Body.ScrollToTop();
         IsOpen = true;
         Visibility = Visibility.Visible;
-        var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Theme.IsDark ? 0.38 : 0.18, TimeSpan.FromMilliseconds(240)));
-        Sheet.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
-        SheetShift.BeginAnimation(TranslateTransform.YProperty,
-                                  new DoubleAnimation(-30, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-        var grow = new DoubleAnimation(0.96, 1, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease };
-        SheetScale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-        SheetScale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => StartButton.Focus());
+        SheetMotion.Open(Dim, Sheet, SheetShift, SheetScale);
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (IsOpen && !App.Snapshot && Window.GetWindow(this)?.IsActive == true) StartButton.Focus();
+        });
     }
 
     private void Close()
     {
-        if (!IsOpen) return;
-        IsOpen = false;
-        if (DataContext is SettingsModel model) ApplyChoice(model);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-        var duration = TimeSpan.FromMilliseconds(200);
-        var fade = new DoubleAnimation(0, duration);
-        fade.Completed += (_, _) =>
+        if (!IsOpen || _closing) return;
+        if (TrySave?.Invoke(ApplyChoice) != true)
         {
-            if (!IsOpen) Visibility = Visibility.Collapsed;
-        };
-        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, duration));
-        Sheet.BeginAnimation(OpacityProperty, fade);
-        SheetShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-20, duration) { EasingFunction = ease });
-        var shrink = new DoubleAnimation(0.97, duration) { EasingFunction = ease };
-        SheetScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
-        SheetScale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink);
-        Finished?.Invoke();
+            SaveError.Visibility = Visibility.Visible;
+            StartButton.Focus();
+            return;
+        }
+        // Keep the update sheet queued until this one is completely gone.
+        _closing = true;
+        Sheet.IsEnabled = false;
+        SheetMotion.Close(Dim, Sheet, SheetShift, SheetScale, () =>
+        {
+            if (!_closing) return;
+            _closing = false;
+            IsOpen = false;
+            Visibility = Visibility.Collapsed;
+            if (!App.Snapshot && Window.GetWindow(this)?.IsActive == true) _focusBefore?.Focus();
+            _focusBefore = null;
+            Finished?.Invoke();
+        });
     }
 
     private void ApplyChoice(SettingsModel m)
@@ -69,7 +76,8 @@ public partial class WelcomeSheet : UserControl
             // the desktop in the bottom-right one.
             m.Style = 1;
             m.OpenEffect = m.CloseEffect = 1;
-            m.CornerShape = 1;
+            m.CornerSmoothing = 100;
+            m.CornerRadius = 15;
             m.Corners = [1, 0, 0, 2];
             m.OverviewHotkey = true;
         }
@@ -81,7 +89,8 @@ public partial class WelcomeSheet : UserControl
             m.DurationMs = 300;
             m.OpenDurationMs = 300;
             m.CloseDurationMs = 250;
-            m.CornerShape = 0;
+            m.CornerSmoothing = 0;
+            m.CornerRadius = 8;
             m.OverviewHotkey = true;
         }
         if (AddWidgets.IsChecked == true && m.Widgets.Count == 0)

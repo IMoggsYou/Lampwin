@@ -24,6 +24,7 @@ namespace {
 
 const wchar_t kClass[] = L"Zed::Window";
 const wchar_t kChromium[] = L"Chrome_WidgetWin_MacWinCornerTest";
+const wchar_t kCustomFrame[] = L"MacWinTest_ClientFrame";
 
 struct Report {
     std::wstring text;
@@ -250,6 +251,44 @@ void CheckBackdropChanges(Report& r, HINSTANCE inst) {
     DestroyWindow(h);
 }
 
+// A custom frame whose class is unknown to Lampwin. It must qualify by its
+// measured geometry and material, and retain control over later changes.
+void CheckFrameChanges(Report& r, HINSTANCE inst) {
+    HWND h = CreateWindowExW(0, kCustomFrame, L"MacWin – test rogów", WS_OVERLAPPEDWINDOW,
+                             230, 160, 780, 530, nullptr, nullptr, inst, nullptr);
+    r.Check(h != nullptr, L"unrecognized custom frame created");
+    if (!h) return;
+    int material = DWMSBT_NONE;
+    if (FAILED(DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &material, sizeof(material)))) {
+        r.Skip(L"custom frame", L"no system backdrop API");
+        DestroyWindow(h);
+        return;
+    }
+    SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+    Pump(900);
+    CheckCut(r, h);
+    int preference = DWMWCP_DONOTROUND;
+    DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
+    Pump(300);
+    RECT box;
+    r.Check(!RegionScreen(h, &box) && FindHelpers(h).all.empty(), L"program's square preference releases the cut");
+    CheckOverrides(r, h, false, material, preference);
+    preference = DWMWCP_ROUND;
+    DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
+    Pump(300);
+    CheckCut(r, h);
+    const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(h, RGB(1, 2, 3), 255, LWA_COLORKEY);
+    Pump(300);
+    r.Check(!RegionScreen(h, &box) && FindHelpers(h).all.empty(), L"color-key window retains its own shape");
+    SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
+    Pump(300);
+    CheckCut(r, h);
+    DestroyWindow(h);
+}
+
 void PressKeys(std::initializer_list<WORD> down) {
     std::vector<INPUT> in;
     for (WORD vk : down) {
@@ -290,6 +329,8 @@ int RunCornerTest(HINSTANCE hInst, bool quiet, bool snap) {
     wc.lpszClassName = kClass;
     RegisterClassExW(&wc);
     wc.lpszClassName = kChromium;
+    RegisterClassExW(&wc);
+    wc.lpszClassName = kCustomFrame;
     RegisterClassExW(&wc);
 
     Report r;
@@ -410,6 +451,7 @@ int RunCornerTest(HINSTANCE hInst, bool quiet, bool snap) {
         r.Check(left == 0, L"shade and grip gone", detail);
         r.Line(L"8. Zmiana tła okna");
         CheckBackdropChanges(r, hInst);
+        CheckFrameChanges(r, hInst);
         code = r.failed;
     }
     if (IsWindow(h)) DestroyWindow(h);

@@ -24,6 +24,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <PublishReadyToRun>true</PublishReadyToRun>
+    <DefineConstants Condition="'$(MacWinDevNames)' == 'ON'">$(DefineConstants);MACWIN_DEV_NAMES</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

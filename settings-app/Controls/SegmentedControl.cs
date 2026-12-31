@@ -148,6 +148,9 @@ public sealed class SegmentedControl : Border
         return new Size(Math.Min(Math.Max(size.Width, wanted), constraint.Width), size.Height);
     }
 
+    internal bool SelectionSettled => _options.Count == 0 || Math.Abs(_pillShift.X -
+        _pill.Width * Math.Clamp(SelectedIndex, 0, _options.Count - 1)) <= 1;
+
     private void UpdatePill(bool animate)
     {
         int count = _options.Count;
@@ -164,7 +167,7 @@ public sealed class SegmentedControl : Border
         double x = segment * Math.Clamp(SelectedIndex, 0, count - 1);
         if (animate && Motion.On)
         {
-            var anim = new DoubleAnimation(x, TimeSpan.FromMilliseconds(280))
+            var anim = new ControlTransition(x, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut },
             };

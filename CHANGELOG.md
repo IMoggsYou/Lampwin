@@ -9,6 +9,97 @@ a release turns that section into the new version (see [AGENTS.md](AGENTS.md#rel
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-31
+
+Lampwin 2.3 brings a smoother Modern genie, searchable settings and a preview
+of every icon assignment before you apply a set. Setup keeps your existing
+profile. To try the new motion, choose **Window Animations → Modern genie**
+and restore a window halfway through minimizing it.
+
+### Added
+
+- Review new, replaced and removed program assignments before applying an icon
+  set. The preview also lists icons that would replace files in your library.
+- See why an icon was skipped when importing files or a folder.
+- Search for individual settings with Ctrl+F. Results include their page and work
+  with English names as well as the current language.
+- Compare a Windows 11 corner with the current Lampwin radius and smoothing
+  side by side. The Island page now includes an example of its compact music view.
+- Undo removal of the last program rule or desktop widget, including its note.
+- See which settings pages an import will change before accepting it.
+- Preview local day and night wallpapers and get feedback on invalid schedule times.
+
+### Changed
+
+- Setup puts startup and all three update modes together on the installation
+  summary. The wizard can be resized and follows the system theme on supported builds.
+- The first-run profiles list the shortcuts and corner actions they turn on.
+  Settings explain the cost of a finer mesh and which windows keep system corners.
+- The sidebar groups all eleven pages. Settings rows make room for longer
+  labels on narrow windows. The welcome screen marks the selected preset with a check.
+- Add a program by typing its name or choosing a file, review the rule before
+  saving and remove individual entries. Exclusions explain when each rule takes
+  effect and show how many default game rules are missing.
+- Apply or discard pending Privacy and Tweaks choices from one bar that stays
+  visible while scrolling. Closing the window asks before discarding them.
+- Widget tiles wrap to fit the window. Adding a widget takes you to its controls
+  or to the location field when a weather widget needs a city.
+- Desktop widget labels and secondary Island text have stronger contrast.
+- Loading an icon set and restarting File Explorer now ask for confirmation.
+- Modern genie now draws the nearest edge toward the taskbar icon first. The rest of
+  the window follows in one continuous curve and unfolds along the same path on restore.
+  The live preview uses the same motion.
+- More apps that draw their own frames can use custom corners. Windows that need
+  their system material keep it and use the nearest available native corner size.
+- Corner edges and shadows now follow the angle of the curve, including when a
+  window bends toward the taskbar.
+- Opening the other build manually switches between Dev and Release. The Dev
+  settings window and tray tooltip identify the build. Both use your existing profile.
+
+### Fixed
+
+- A failed icon set import rolls back changed library files, program icons and
+  shortcuts. If a file cannot be restored, Lampwin keeps its backup and reports the problem.
+- Importing several icons with the same name now keeps the first usable one.
+- A failed first-run save keeps the chosen preset open for another attempt.
+  Keeping current settings clears the optional clock and calendar selection.
+- Cancelling the .NET download returns to Setup. A failed runtime installation
+  offers retry or an explicit choice to continue without the settings panel.
+  Setup explains when Windows needs a restart to finish installing .NET.
+- Silent upgrades leave the existing startup task alone. Setup checks the
+  installed program files against the packaged copies before discarding its backup.
+  The uninstaller also recognizes the current background startup command.
+- A language change keeps pending Privacy and Tweaks choices. A partial failure
+  keeps failed choices available to retry.
+- Welcome, update details, scrolling and widget hover effects respect reduced motion.
+  Pressing Enter away from the install button no longer accepts an update.
+- Start, restart, test windows and the overview wait for Lampwin to be ready.
+  Failed update requests now give feedback on the General page.
+- Changing startup waits for confirmation from Windows before accepting another change.
+- An older city search can no longer replace the results of a newer query.
+- Incomplete icon sets no longer clear existing program assignments. A failed
+  removal refreshes the list from the icon library.
+- Shift+Tab starts at the last window in the overview. Choosing a closed window
+  moves the selection to another available one. The tray menu uses the activation
+  position and the Island refreshes after a change of display scale.
+- Modern genie keeps the window upright when its target is above it, to the side
+  or inside the window. It no longer changes speed abruptly partway through.
+- A missed frame at the end of Modern genie no longer leaves the previous
+  image hovering over the icon while the animation finishes.
+- Moving between displays or changing window styles now refreshes the corners
+  and resize border. Fixed-size windows no longer get an invisible resize handle.
+- Dev controls now reach the Dev engine, including the overview and update checks.
+  Starting with Windows leaves an active engine in place.
+- The sidebar keeps the selected category visible when you shrink the window or
+  open a settings page from the tray.
+- The Arabic corner preview keeps the radius and its unit together and shows
+  smoothing as a separate percentage.
+
+### Known limitation
+
+Some 32-bit apps can show their first window before Lampwin is ready to
+animate it. Later windows in the same process can still animate.
+
 ## [2.2.0] - 2026-12-29
 
 Lampwin 2.2 improves custom corners and keeps app switching free of highlights.
@@ -518,7 +609,8 @@ The first public release.
 - Updates are downloaded only from github.com over HTTPS and run only when their SHA-256
   matches the release's `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/IMoggsYou/Lampwin/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/IMoggsYou/Lampwin/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/IMoggsYou/Lampwin/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/IMoggsYou/Lampwin/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/IMoggsYou/Lampwin/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/IMoggsYou/Lampwin/compare/v2.0.0...v2.1.0

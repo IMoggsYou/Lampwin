@@ -25,7 +25,7 @@
             <ScaleTransform x:Name="RootScale"/>
         </Grid.RenderTransform>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="244"/>
+            <ColumnDefinition Width="236"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
@@ -38,14 +38,24 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <c:TrafficLights Margin="14,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-            <TextBox x:Name="Search" Grid.Row="1" Margin="12,0,12,12" Height="28" Style="{StaticResource SearchBox}"
-                     TextChanged="Search_TextChanged"/>
+            <TextBox x:Name="Search" Grid.Row="1" Margin="12,0,12,12" Height="32" Style="{StaticResource SearchBox}"
+                     TextChanged="Search_TextChanged" PreviewKeyDown="Search_KeyDown"/>
             <ListBox x:Name="Nav" Grid.Row="2" Margin="10,0" Style="{StaticResource SidebarList}"
                      ItemContainerStyle="{StaticResource SidebarItem}" SelectionChanged="Nav_SelectionChanged">
+                <ListBox.GroupStyle>
+                    <GroupStyle>
+                        <GroupStyle.HeaderTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" Margin="9,9,0,3"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                            </DataTemplate>
+                        </GroupStyle.HeaderTemplate>
+                    </GroupStyle>
+                </ListBox.GroupStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <DockPanel>
-                            <Grid x:Name="Tile" Width="28" Height="28" RenderTransformOrigin="0.5,0.5"
+                            <Grid x:Name="Tile" Width="24" Height="24" RenderTransformOrigin="0.5,0.5"
                                   FlowDirection="LeftToRight">
                                 <Grid.RenderTransform>
                                     <ScaleTransform/>
@@ -61,7 +71,7 @@
                                     </Border.BorderBrush>
                                 </Border>
                                 <!-- Use the same design grid for all drawings, including their optical margins. -->
-                                <Rectangle Width="20" Height="20">
+                                <Rectangle Width="18" Height="18">
                                     <Rectangle.Fill>
                                         <DrawingBrush Drawing="{Binding Icon}" Viewbox="0,0,24,24"
                                                       ViewboxUnits="Absolute"/>
@@ -74,6 +84,22 @@
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
+            <ListBox x:Name="Results" Grid.Row="2" Margin="10,0" Style="{StaticResource SidebarList}"
+                     ItemContainerStyle="{StaticResource SidebarItem}" Visibility="Collapsed"
+                     AutomationProperties.LiveSetting="Polite" PreviewKeyDown="Search_KeyDown"
+                     PreviewMouseLeftButtonUp="Result_Click">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="2,4">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Section}" FontSize="12" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Grid.Row="2" Name="NoResults" Visibility="Collapsed" Margin="20,12"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Brush.TextSecondary}"
+                       AutomationProperties.LiveSetting="Polite"/>
             <Button x:Name="StatusPill" Grid.Row="3" Margin="12" Padding="10,7" Style="{StaticResource InlineAction}"
                     AutomationProperties.Name="{Binding Text, ElementName=StatusText}"
                     Background="{DynamicResource Brush.SidebarHover}" Click="StatusPill_Click">
@@ -91,17 +117,20 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="52"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBlock x:Name="PageTitle" Margin="30,0,30,0" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold"
+            <TextBlock x:Name="PageTitle" Margin="28,0,28,0" VerticalAlignment="Center" FontSize="22" FontWeight="SemiBold"
                        FontFamily="{DynamicResource Font.Display}" TextTrimming="CharacterEllipsis"/>
             <ScrollViewer x:Name="Scroller" Grid.Row="1" Style="{StaticResource MacScrollViewer}"
                           VerticalScrollBarVisibility="Auto" c:SmoothScroll.Enabled="True">
-                <ContentControl x:Name="PageHost" Margin="30,6,30,30" MaxWidth="660" Focusable="False">
+                <ContentControl x:Name="PageHost" Margin="28,4,28,28" MaxWidth="660" Focusable="False">
                     <ContentControl.RenderTransform>
                         <TranslateTransform x:Name="PageShift"/>
                     </ContentControl.RenderTransform>
                 </ContentControl>
             </ScrollViewer>
+            <ContentControl x:Name="PendingHost" Grid.Row="2" MaxWidth="660" Margin="28,0"
+                            Focusable="False"/>
         </Grid>
 
         <c:UpdateSheet x:Name="UpdateSheet" Grid.ColumnSpan="2"/>

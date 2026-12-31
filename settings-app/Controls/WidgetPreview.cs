@@ -51,9 +51,9 @@ public sealed class WidgetPreview : FrameworkElement
     private bool IsDark => Look == "dark" || (Look != "light" && Theme.IsDark);
 
     private Palette Colors => IsDark
-        ? new(Hex(0x2C2C2F), Hex(0x1C1C1E), Hex(0xF5F5F7), Hex(0x98989D), Color.FromArgb(0x1A, 255, 255, 255),
+        ? new(Hex(0x2C2C2F), Hex(0x1C1C1E), Hex(0xF5F5F7), Hex(0xB8BAC2), Color.FromArgb(0x1A, 255, 255, 255),
               Hex(0x3A3A3D), Hex(0x0B0B0C), Hex(0xFF453A))
-        : new(Hex(0xFFFFFF), Hex(0xF5F5F7), Hex(0x1D1D1F), Hex(0x86868B), Color.FromArgb(0x14, 0, 0, 0),
+        : new(Hex(0xFFFFFF), Hex(0xF5F5F7), Hex(0x1D1D1F), Hex(0x5D6069), Color.FromArgb(0x14, 0, 0, 0),
               Hex(0xE8E8ED), Hex(0xF2F2F5), Hex(0xFF3B30));
 
     protected override void OnRender(DrawingContext dc)

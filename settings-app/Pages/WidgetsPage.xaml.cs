@@ -18,6 +18,8 @@ namespace MacWin.Settings.Pages;
 public partial class WidgetsPage : UserControl
 {
     private static readonly HttpClient Http = CreateHttp();
+    private (WidgetEntry Entry, int Index)? _removed;
+    private CancellationTokenSource? _pendingSearch;
     private int _search;   // the search whose results are wanted (a newer one wins)
 
     public sealed record Tile(string Kind, string Name);
@@ -34,15 +36,17 @@ public partial class WidgetsPage : UserControl
     public WidgetsPage()
     {
         InitializeComponent();
+        PlaceBox.TextChanged += (_, _) => CancelSearch();
         Gallery.ItemsSource = WidgetEntry.Kinds.Select(k => new Tile(k, Loc.T("settings.widgets.kind." + k))).ToList();
         Loaded += (_, _) =>
         {
             WatchModel();
-            WatchLocation();
+            if (!App.Snapshot) WatchLocation();
             ShowLocation();
         };
         Unloaded += (_, _) =>
         {
+            CancelSearch();
             _locationWatcher?.Dispose();
             _locationWatcher = null;
             if (_watched is not null) _watched.PropertyChanged -= Model_PropertyChanged;
@@ -64,7 +68,9 @@ public partial class WidgetsPage : UserControl
 
     private void Model_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SettingsModel.AutoPlace)) ShowLocation();
+        if (e.PropertyName != nameof(SettingsModel.AutoPlace)) return;
+        CancelSearch();
+        ShowLocation();
     }
 
     private void WatchLocation()
@@ -92,6 +98,7 @@ public partial class WidgetsPage : UserControl
     // Under the switch: the town Windows' location gave, or why there is none.
     private void ShowLocation()
     {
+        if (App.Snapshot) return;
         string status = "", place = "";
         try
         {
@@ -130,7 +137,8 @@ public partial class WidgetsPage : UserControl
     private void Add_Click(object sender, RoutedEventArgs e)
     {
         if (Model is not { } model || sender is not Button { CommandParameter: string kind }) return;
-        model.Widgets.Add(new WidgetEntry { Id = WidgetEntry.NewId(), Kind = kind });
+        var entry = new WidgetEntry { Id = WidgetEntry.NewId(), Kind = kind };
+        model.Widgets.Add(entry);
         // Adding one means wanting to see it.
         model.WidgetsShow = true;
         // Without "my location" the weather needs a place first: straight to where it is chosen.
@@ -139,11 +147,36 @@ public partial class WidgetsPage : UserControl
             PlaceBox.BringIntoView();
             PlaceBox.Focus();
         }
+        else Reveal(entry);
+    }
+
+    private void Reveal(WidgetEntry entry)
+    {
+        OnDesktop.UpdateLayout();
+        if (OnDesktop.ItemContainerGenerator.ContainerFromItem(entry) is FrameworkElement card)
+            card.BringIntoView();
     }
 
     private void Remove_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: WidgetEntry entry }) Model?.Widgets.Remove(entry);
+        if (sender is not FrameworkElement { DataContext: WidgetEntry entry } || Model is not { } model) return;
+        int index = model.Widgets.IndexOf(entry);
+        if (index < 0) return;
+        _removed = (entry, index);
+        model.Widgets.RemoveAt(index);
+        UndoRemove.Content = Loc.T("settings.list.undo") + " · " + entry.Title;
+        UndoRemove.Visibility = Visibility.Visible;
+        UndoRemove.Focus();
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_removed is not { } removed || Model is not { } model) return;
+        UndoRemove.Visibility = Visibility.Collapsed;
+        _removed = null;
+        if (model.Widgets.Any(w => w.Id == removed.Entry.Id)) return;
+        model.Widgets.Insert(Math.Min(removed.Index, model.Widgets.Count), removed.Entry);
+        Reveal(removed.Entry);
     }
 
     private void ChoosePhoto_Click(object sender, RoutedEventArgs e)
@@ -169,11 +202,23 @@ public partial class WidgetsPage : UserControl
     private void Search_Click(object sender, RoutedEventArgs e) => _ = SearchAsync();
 
     // Open-Meteo's geocoding (free, no key): names in the UI language where it has them.
+    private void CancelSearch()
+    {
+        _search++;
+        _pendingSearch?.Cancel();
+        _pendingSearch = null;
+        SearchStatus.Visibility = Results.Visibility = Visibility.Collapsed;
+        Results.ItemsSource = null;
+    }
+
     private async Task SearchAsync()
     {
         string query = PlaceBox.Text.Trim();
-        if (query.Length < 2) return;
-        int search = ++_search;
+        if (App.Snapshot || query.Length < 2 || Model is not { AutoPlace: false }) return;
+        CancelSearch();
+        int search = _search;
+        using var request = new CancellationTokenSource();
+        _pendingSearch = request;
         ShowStatus(Loc.T("settings.widgets.place.searching"));
         Results.Visibility = Visibility.Collapsed;
         List<Place> found;
@@ -187,13 +232,17 @@ public partial class WidgetsPage : UserControl
             };
             string url = "https://geocoding-api.open-meteo.com/v1/search?count=8&format=json&language=" + language +
                          "&name=" + Uri.EscapeDataString(query);
-            var root = JsonNode.Parse(await Http.GetStringAsync(url)) as JsonObject;
+            var root = JsonNode.Parse(await Http.GetStringAsync(url, request.Token)) as JsonObject;
             found = Parse(root);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
             if (search == _search) ShowStatus(Loc.T("settings.widgets.place.error"));
             return;
+        }
+        finally
+        {
+            if (_pendingSearch == request) _pendingSearch = null;
         }
         if (search != _search) return;
         if (found.Count == 0)
@@ -215,7 +264,8 @@ public partial class WidgetsPage : UserControl
             if (node is not JsonObject r) continue;
             string name = Text(r, "name");
             if (name.Length == 0 || r["latitude"] is not JsonValue lat || r["longitude"] is not JsonValue lon ||
-                !lat.TryGetValue(out double latitude) || !lon.TryGetValue(out double longitude))
+                !lat.TryGetValue(out double latitude) || !lon.TryGetValue(out double longitude) ||
+                !double.IsFinite(latitude) || !double.IsFinite(longitude) || Math.Abs(latitude) > 90 || Math.Abs(longitude) > 180)
             {
                 continue;
             }

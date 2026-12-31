@@ -54,6 +54,19 @@ Restores, opening and closing work the same way in the other direction. A minimi
 snapshot is kept on the GPU (`snapshot_cache`, budget by GPU memory) so the restore can
 show the window before it is visible.
 
+### Modern genie
+
+The render clock supplies linear progress. Reversing uses the same progress in
+reverse order. `LampFrame::At` computes the two edge trajectories once per draw.
+`GenieVS` bends the rows between them with a quintic curve and samples the
+texture using the inverse of that mapping's local derivatives. The shadow
+uses the same warp. Only the gap outside the window stretches the sheet,
+so a target inside it cannot flip the image. A vertical taskbar swaps the axes.
+
+Keep the CPU projection (`GenieVertex`), shader and WPF preview (`GenieMath`)
+in sync. `shader.readback` compares moving frames with the CPU outline on
+D3D11 WARP. The C++ and C# tests also check matching screen positions.
+
 ## Switching between open windows
 
 The host tracks visible window lifetimes and foreground changes in
@@ -61,6 +74,17 @@ The host tracks visible window lifetimes and foreground changes in
 Subsequent changes notify the island when it follows the active monitor.
 They never reach the renderer. Legacy profiles containing
 `genie.switchAnimations` are accepted without drawing an overlay.
+
+## Switching builds
+
+The Dev presets select the same IPC namespace in the host, both hook DLLs,
+the helper and the settings app. The release channel keeps its original names.
+Both reserve the original session mutex, so an older release cannot start a
+second engine. Dev also reserves its old channel mutex. Manual launches ask
+the other engine to quit through its registered message and wait for a process
+or mutex signal before claiming the desktop. A scheduled or background launch
+never requests a handoff. The `--installed` command in the Dev editor lets users
+return to an older installation without modifying it.
 
 ## Window corners
 
@@ -74,7 +98,17 @@ Windows with a system title bar, a layered surface or a system material stay wit
 Lampwin never replaces the backdrop. A change to `DWMWA_SYSTEMBACKDROP_TYPE` posts a
 refresh to the owning thread to remove or reapply the region. `UpdateLook` handles
 native rounding and optional border hiding. When a cut ends, the program gets its
-latest corner and border preferences back.
+latest corner and border preferences back. An unfamiliar class can qualify when
+its visible bounds match its client, it has a resizable unowned frame and the
+system backdrop is explicitly disabled. A direct surface also needs evidence
+that DWM is not rendering its non-client area. Layered or material-backed
+windows never receive a custom region. DWM's corner preference is a hint.
+
+`CornerBands` builds the top rows of the binary region, skips the straight
+middle and mirrors the rows at the bottom. The resize grip uses that same
+outline. The DirectComposition shade and the animation shaders estimate
+pixel coverage from the local normal. This smooths their edges without
+replacing the application's content or pretending a Win32 region has alpha.
 
 ## Island
 

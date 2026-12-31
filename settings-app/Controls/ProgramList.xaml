@@ -6,55 +6,45 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l="clr-namespace:MacWin.Settings"
              x:Name="Self">
-    <!-- macOS-style list with +/- buttons underneath -->
-    <Border Margin="14,4,14,14" CornerRadius="7" BorderThickness="1"
-            BorderBrush="{DynamicResource Brush.GroupBorder}" Background="{DynamicResource Brush.Field}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*" MinHeight="84"/>
-                <RowDefinition Height="1"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <ListBox x:Name="List" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}"
-                     MaxHeight="190" ItemsSource="{Binding Items, ElementName=Self}"
-                     SelectionChanged="List_SelectionChanged" KeyDown="List_KeyDown">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <StackPanel Orientation="Horizontal">
-                            <Border Width="16" Height="16" CornerRadius="4" Margin="0,0,9,0">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#FF9AA6B8" Offset="0"/>
-                                        <GradientStop Color="#FF6B778A" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                                <Rectangle Width="8" Height="6" RadiusX="1" RadiusY="1" Fill="#CCFFFFFF"/>
-                            </Border>
-                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock x:Name="EmptyText" Text="{l:Tr settings.list.empty}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="{DynamicResource Brush.TextTertiary}" IsHitTestVisible="False"/>
-
-            <Rectangle Grid.Row="1" Fill="{DynamicResource Brush.Separator}"/>
-
-            <Grid Grid.Row="2" Margin="4,4,6,4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Button Style="{StaticResource ListToolButton}" Content="+" ToolTip="{l:Tr settings.list.add.tooltip}" Click="AddFromFile_Click"/>
-                <Button x:Name="RemoveButton" Grid.Column="1" Style="{StaticResource ListToolButton}" Content="−"
-                        ToolTip="{l:Tr settings.list.remove.tooltip}" IsEnabled="False" Click="Remove_Click"/>
-                <TextBox x:Name="NameBox" Grid.Column="3" Width="170" Style="{StaticResource MacTextBox}" Padding="6,1"
-                         Tag="{l:Tr settings.list.placeholder}" KeyDown="NameBox_KeyDown" Margin="0,0,6,0"/>
-                <Button Grid.Column="4" Style="{StaticResource MacButton}" Padding="10,2" Content="{l:Tr settings.list.add}" Click="AddName_Click"/>
-            </Grid>
-        </Grid>
-    </Border>
+    <StackPanel Margin="16,0,16,14">
+        <ListBox x:Name="List" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}"
+                 MaxHeight="218" ItemsSource="{Binding Items, ElementName=Self}" KeyDown="List_KeyDown">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource MacButton}" Content="{l:Tr settings.list.remove}"
+                                Tag="{Binding}" Click="Remove_Click" Margin="10,0,0,0" MinHeight="32"
+                                AutomationProperties.HelpText="{Binding}"/>
+                        <TextBlock Text="{Binding}" ToolTip="{Binding}" TextTrimming="CharacterEllipsis"
+                                   FlowDirection="LeftToRight" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <Rectangle Height="1" Fill="{DynamicResource Brush.Separator}" Margin="0,8,0,12"/>
+        <DockPanel x:Name="Actions" LastChildFill="True">
+            <Button DockPanel.Dock="Left" Style="{StaticResource MacButton}" MinHeight="32"
+                    Content="{l:Tr settings.list.new}" Click="New_Click" x:Name="NewButton"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource MacButton}" Visibility="Collapsed"
+                    x:Name="UndoButton" Content="{l:Tr settings.list.undo}" Click="Undo_Click"/>
+            <TextBlock x:Name="EmptyText" Text="{l:Tr settings.list.empty}" Margin="10,0,0,0"
+                       Style="{StaticResource Text.Secondary}" TextAlignment="Right" VerticalAlignment="Center"/>
+        </DockPanel>
+        <StackPanel x:Name="Editor" Visibility="Collapsed" PreviewKeyDown="Editor_KeyDown">
+            <TextBlock Text="{l:Tr settings.list.scope}" TextWrapping="Wrap" Style="{StaticResource Text.Secondary}"/>
+            <TextBox x:Name="NameBox" FlowDirection="LeftToRight" MinHeight="32" Style="{StaticResource MacTextBox}"
+                     Tag="{l:Tr settings.list.placeholder}" Margin="0,8" TextChanged="NameBox_Changed"
+                     AutomationProperties.Name="{l:Tr settings.list.new}" AutomationProperties.HelpText="{l:Tr settings.list.scope}"/>
+            <WrapPanel>
+                <Button Style="{StaticResource MacButton}" MinHeight="32" Margin="0,2,8,2"
+                        Content="{l:Tr settings.list.add.tooltip}" Click="AddFromFile_Click"/>
+                <Button Style="{StaticResource MacButton}" MinHeight="32" Margin="0,2,8,2"
+                        Content="{l:Tr settings.list.cancel}" Click="Cancel_Click"/>
+                <Button x:Name="AddButton" Style="{StaticResource MacPrimaryButton}" MinHeight="32" IsEnabled="False"
+                        Margin="0,2,0,2" Content="{l:Tr settings.list.add}" Click="AddName_Click"/>
+            </WrapPanel>
+        </StackPanel>
+        <TextBlock x:Name="Feedback" Style="{StaticResource Text.Secondary}" Visibility="Collapsed"
+                   AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+    </StackPanel>
 </UserControl>

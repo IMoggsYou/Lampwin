@@ -22,7 +22,7 @@ const DWRITE_FONT_WEIGHT kRegular = DWRITE_FONT_WEIGHT_NORMAL;
 const DWRITE_FONT_WEIGHT kSemibold = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 struct Palette {
-    D2D1_COLOR_F text = Rgb(0xFFFFFF), secondary = Rgb(0x8E8E93), green = Rgb(0x30D158), red = Rgb(0xFF453A),
+    D2D1_COLOR_F text = Rgb(0xFFFFFF), secondary = Rgb(0xA9ABB5), green = Rgb(0x30D158), red = Rgb(0xFF453A),
                  orange = Rgb(0xFF9F0A), blue = Rgb(0x0A84FF), link = Rgb(0x409CFF), button = Rgb(0x2C2C2E),
                  track = Rgb(0xFFFFFF, 0.22f), dim = Rgb(0x3A3A3C), black = Rgb(0x000000);
 };

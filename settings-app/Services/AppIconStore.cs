@@ -105,11 +105,17 @@ public static class AppIconStore
     public static LibraryIcon Import(string source, string? name = null)
     {
         Directory.CreateDirectory(LibraryDir);
-        name = SafeFileName(name ?? IconNames.Clean(Path.GetFileNameWithoutExtension(source)));
+        name = name is null ? ImportName(source) : SafeFileName(name);
         if (name.Length == 0) name = "Icon";
         var icon = new LibraryIcon(name, name, Path.Combine(LibraryDir, name + ".ico"), Path.Combine(LibraryDir, name + ".png"));
         IconImport.Convert(source, icon.IcoPath, icon.PreviewPath);
         return icon;
+    }
+
+    internal static string ImportName(string path)
+    {
+        string id = SafeFileName(IconNames.Clean(Path.GetFileNameWithoutExtension(path)));
+        return id.Length == 0 ? "Icon" : id;
     }
 
     public static void Delete(LibraryIcon icon)
@@ -165,29 +171,50 @@ public static class AppIconStore
     /// <summary>Unpacks a set's icons into `folder` as &lt;id&gt;.ico (they are converted again
     /// on import, like any file: nothing from the set reaches the DLL unchecked) and returns
     /// its choices, program -> icon id.</summary>
-    public static Dictionary<string, string> ExtractSet(string path, string folder)
+    public static Dictionary<string, string> ExtractSet(string path, string folder, bool requireComplete = true)
     {
         using var zip = ZipFile.OpenRead(path);
         var entry = zip.GetEntry("set.json") ?? throw new InvalidDataException("Not a MacWin icon set.");
+        if (zip.Entries.Count(e => string.Equals(e.FullName, "set.json", StringComparison.OrdinalIgnoreCase)) != 1)
+            throw new InvalidDataException("Ambiguous icon set index.");
+        if (entry.Length > SettingsDocument.MaxBytes) throw new InvalidDataException("Icon set index is too large.");
         SetFile set;
         using (var json = entry.Open())
-            set = JsonSerializer.Deserialize<SetFile>(json) ?? throw new InvalidDataException("Not a MacWin icon set.");
+            set = JsonSerializer.Deserialize<SetFile>(json, new JsonSerializerOptions { AllowDuplicateProperties = false }) ?? throw new InvalidDataException("Not a MacWin icon set.");
+        if (set.Version != 1 || set.Apps is null) throw new InvalidDataException("Unsupported icon set.");
         Directory.CreateDirectory(folder);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in zip.Entries)
         {
             // Only the name is used: an entry can't reach outside the folder.
             string id = Path.GetFileNameWithoutExtension(e.Name);
-            if (!e.FullName.StartsWith("icons/", StringComparison.Ordinal) || !e.Name.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ||
-                id.Length == 0 || SafeFileName(id) != id || e.Length > IconImport.MaxBytes) continue;
-            e.ExtractToFile(Path.Combine(folder, id + ".ico"), overwrite: true);
-            ids.Add(id);
+            if (!e.Name.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) continue;
+            if (e.FullName != "icons/" + e.Name || id.Length == 0 || SafeFileName(id) != id ||
+                e.Length > IconImport.MaxBytes)
+            {
+                if (requireComplete) throw new InvalidDataException("Invalid icon entry.");
+                continue;
+            }
+            if (!ids.Add(id)) throw new InvalidDataException("Duplicate icon name.");
+            e.ExtractToFile(Path.Combine(folder, id + ".ico"), overwrite: false);
         }
-        return (set.Apps ?? [])
-            .Where(kv => ids.Contains(kv.Value) && kv.Key.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                         SafeFileName(kv.Key) == kv.Key)
+        var assignments = set.Apps
+            .Where(kv => ids.Contains(kv.Value) && kv.Key.Length > 4 &&
+                         kv.Key.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && SafeFileName(kv.Key) == kv.Key)
             .GroupBy(kv => kv.Key.ToLowerInvariant())
             .ToDictionary(g => g.Key, g => g.First().Value);
+        // A partial manifest must never be treated as a request to unassign programs.
+        if (requireComplete && (assignments.Count != set.Apps.Count ||
+            assignments.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != assignments.Count))
+            throw new InvalidDataException("Incomplete icon set.");
+        return assignments;
+    }
+
+    internal static void ApplySet(IconSetPlan plan, bool enabled, Func<bool> save)
+    {
+        lock (ShortcutLock)
+            plan.Apply(LibraryDir, AppsDir, ShortcutsFile, Shortcuts(ShortcutFolders()), enabled, save);
+        Native.SHChangeNotify(Native.SHCNE_ASSOCCHANGED, Native.SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
     }
 
     private static string SafeFileName(string name)
@@ -386,7 +413,7 @@ public static class AppIconStore
 
     /// <summary>What a shortcut showed before any MacWin icon: its own setting, or - when it
     /// already points into MacWin's folder - the program's icon.</summary>
-    private static string Original(ShellLink link) =>
+    internal static string Original(ShellLink link) =>
         IsAppIcon(link.IconLocation) ? DefaultIcon(link) : link.IconLocation;
 
     private static string DefaultIcon(ShellLink link)

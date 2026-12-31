@@ -105,11 +105,9 @@ def render(folder, out):
         inputs[path] = hashes[path]
         return source
 
-    def page(name, section, bottom=False):
+    def page(name, section, *, review=False):
         index = json.loads((folder / name / "pages.json").read_text(encoding="utf-8-sig"))
-        fn = index[section]
-        if bottom:
-            fn = fn.removesuffix(".png") + "-end.png"
+        fn = "icon-review.png" if review else index[section]
         # The WPF render target includes opaque desktop pixels outside the window.
         image = Image.open(get_path(f"{name}/{fn}")).convert("RGBA")
         mask = Image.new("L", (image.width*2, image.height*2))
@@ -134,7 +132,7 @@ def render(folder, out):
     for name, window, palette in (
         ("settings-light.png", light, "day"),
         ("settings-dark.png", dark, "dusk"),
-        ("app-icons.png", page("en-dark", "icons", True), "night"),
+        ("app-icons.png", page("en-dark", "icons", review=True), "night"),
         ("privacy.png", page("settings-en", "privacy"), "day"),
         ("desktop.png", page("en-dark", "desktop"), "dusk"),
         ("island-settings.png", page("settings-en", "island"), "day"),

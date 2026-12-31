@@ -384,6 +384,9 @@ public sealed class SettingsModel : INotifyPropertyChanged
     public double UnhideDurationMs { get => _unhideDurationMs; set => Set(ref _unhideDurationMs, Math.Round(Math.Clamp(value, 0, 5000))); }
 
     private bool _autostart;
+    private bool _startupBusy, _startupFailed;
+    public bool CanChangeStartup => !_startupBusy;
+
     /// <summary>Not part of settings.json: the scheduled task or HKCU\...\Run (see Autostart).
     /// The switch follows what really happened (e.g. a declined UAC prompt flips it back).</summary>
     public bool Autostart
@@ -391,14 +394,13 @@ public sealed class SettingsModel : INotifyPropertyChanged
         get => _autostart;
         set
         {
-            if (_autostart == value) return;
-            _autostart = value;
-            Raise();
-            if (!SuppressSideEffects) _ = ApplyAutostartAsync(value);
+            if (_autostart == value || _startupBusy || App.Snapshot) return;
+            if (!SuppressSideEffects) _ = SyncStartupAsync(value);
         }
     }
 
-    public string AutostartDescription => Loc.T(MacWin.Settings.Autostart.IsInstalled
+    public string AutostartDescription => Loc.T(_startupBusy ? "settings.general.status.busy"
+        : _startupFailed ? "settings.general.operationFailed" : MacWin.Settings.Autostart.IsInstalled
         ? "settings.general.autostart.description.installed"
         : "settings.general.autostart.description");
 
@@ -422,19 +424,35 @@ public sealed class SettingsModel : INotifyPropertyChanged
     /// <summary>Without automatic installs: the settings window offers a new version when it opens.</summary>
     public bool UpdatePrompt { get => _updatePrompt; set => Set(ref _updatePrompt, value); }
 
-    private async Task ApplyAutostartAsync(bool value)
-    {
-        await MacWin.Settings.Autostart.SetAsync(value);
-        await RefreshAutostartAsync();
-    }
+    public Task RefreshAutostartAsync() => SyncStartupAsync(null);
 
-    /// <summary>Reads the real state off the UI thread (the Task Scheduler is slow to ask).</summary>
-    public async Task RefreshAutostartAsync()
+    // Keep the last confirmed state while the scheduler or UAC is answering.
+    // Always notify the binding, including when a cancelled change leaves it unchanged.
+    private async Task SyncStartupAsync(bool? request)
     {
-        bool actual = await Task.Run(MacWin.Settings.Autostart.IsEnabled);
-        if (actual == _autostart) return;
-        _autostart = actual;
-        Raise(nameof(Autostart));
+        if (_startupBusy || App.Snapshot) return;
+        _startupBusy = true;
+        Raise(nameof(CanChangeStartup));
+        Raise(nameof(AutostartDescription));
+        try
+        {
+            bool accepted = request is null || await MacWin.Settings.Autostart.SetAsync(request.Value);
+            _autostart = await Task.Run(MacWin.Settings.Autostart.IsEnabled);
+            _startupFailed = !accepted || (request.HasValue && request != _autostart);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException
+                                   or System.IO.IOException or InvalidOperationException or System.Security.SecurityException)
+        {
+            _startupFailed = true;
+            App.Log($"Startup: {ex.Message}");
+        }
+        finally
+        {
+            _startupBusy = false;
+            Raise(nameof(Autostart));
+            Raise(nameof(CanChangeStartup));
+            Raise(nameof(AutostartDescription));
+        }
     }
 
     /// <summary>Set while the store fills the model from disk.</summary>

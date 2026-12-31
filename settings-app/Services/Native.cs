@@ -155,7 +155,7 @@ internal static class Native
 
     /// <summary>"Show yourself" (wParam: page index + 1, 0 = keep the page), sent by a
     /// second copy of this app to the one already open.</summary>
-    public const string ShowMessage = "MacWin_SettingsShow_v1";
+    public const string ShowMessage = BuildChannel.Messages + "SettingsShow_v1";
 
     /// <summary>Asks the settings window that is already open (another process of this
     /// app) to come to the front. The window title is translated, so it is found by its

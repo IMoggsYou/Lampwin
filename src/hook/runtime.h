@@ -73,7 +73,8 @@ void GenieOnMinMax(HWND hWnd, int showCmd);
 typedef LRESULT(WINAPI* DefWindowProcFn)(HWND, UINT, WPARAM, LPARAM);
 extern UINT g_cornersMsg;   // MACWIN_CORNERS_MESSAGE once active
 inline bool CornersInteresting(UINT msg) {
-    return msg == WM_WINDOWPOSCHANGED || msg == WM_EXITSIZEMOVE || msg == WM_NCDESTROY || msg == g_cornersMsg;
+    return msg == WM_WINDOWPOSCHANGED || msg == WM_EXITSIZEMOVE || msg == WM_NCDESTROY || msg == g_cornersMsg ||
+           msg == WM_DPICHANGED || msg == WM_DWMCOMPOSITIONCHANGED || msg == WM_THEMECHANGED || msg == WM_STYLECHANGED;
 }
 // DefWindowProc for the messages CornersInteresting picks out.
 LRESULT CornersDefWindowProc(DefWindowProcFn original, HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);

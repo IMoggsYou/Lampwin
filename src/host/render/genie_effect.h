@@ -7,12 +7,10 @@
 #include <windows.h>
 
 // Geometry of one genie animation, all in physical screen pixels (the host is
-// per-monitor DPI aware). Ported from the mod's two engines: the modern lamp curve
-// (Potassiumuncher) and the original strip-based "classic" warp; plus MacWin's own
-// scale effect.
+// per-monitor DPI aware). Classic retains the original strip-based warp.
 
 enum GenieStyle : int {
-    kGenieModern = 0,    // Potassiumuncher's lamp curve
+    kGenieModern = 0,    // continuous lamp warp
     kGenieClassic = 1,   // the mod's original (v2.2.0) funnel
     kGenieScale = 2,     // macOS's other effect: shrinks into the icon and fades
     kGenieShatter = 3,   // opening / closing: the window breaks into shards that fly apart
@@ -58,7 +56,7 @@ struct GenieParams {
     float shadowScale;
     int style;
     Geometry win;    // window (DWM extended frame) rect
-    // Modern: the taskbar icon rect the genie funnels into.
+    // Modern: dock centre x, y, mouth width, 1 for a vertical taskbar.
     // Classic: x = dock x, y = dock y, width = neck width, height = 1 if the dock is
     // above the window (taskbar at the top), else 0.
     // Scale: the rect the window ends in, its own shape fitted into the icon.
@@ -80,10 +78,16 @@ int DefaultDockX(HMONITOR hMon);
 
 bool ComputeGenieParams(const RECT& winRect, HMONITOR hDockMon, const DockTarget& dock, int style, GenieParams* out);
 
-// Time -> progress. Modern and scale ease in and out (smootherstep: no jolt where the
-// motion starts or stops), classic is linear (its funnel eases per row). These three are
-// symmetric, f(1 - x) = 1 - f(x), which is what lets a running genie be turned around at
-// any point without a jump. Point effects instead replay the same opening curve.
+// The near edge accelerates first, then the far edge follows it down the
+// narrowing sheet. The production shader and CPU use these same trajectories.
+struct LampFrame {
+    float tail, lead, bend, reach;
+
+    static LampFrame At(const Geometry& win, const Geometry& icon, float t);
+};
+
+// Modern and classic ease inside the warp. Scale uses smootherstep. These
+// three use symmetric progress so reversing an animation retraces its path.
 float GenieEase(const GenieParams& g, float raw);
 
 inline float GenieProgress(const GenieParams& g, bool rising, float raw) {
@@ -92,9 +96,7 @@ inline float GenieProgress(const GenieParams& g, bool rising, float raw) {
     return GenieEase(g, raw);
 }
 
-// Global opacity at progress t: every style melts into the icon instead of vanishing
-// at once - modern over its last 8 %, classic over its last 20 %, scale over its last
-// 40 %.
+// Global opacity at progress t. Fade only as the sheet enters the icon.
 float GenieFade(const GenieParams& g, float t);
 
 // CPU copy of the shader's vertex function (tx, ty in 0..1, progress t).

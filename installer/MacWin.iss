@@ -43,7 +43,14 @@ UninstallDisplayIcon={app}\MacWin.exe
 UninstallDisplayName=Lampwin
 Compression=lzma2/max
 SolidCompression=yes
+#if PREPROCVER >= 0x06060000
+WizardStyle=modern dynamic
+#else
 WizardStyle=modern
+#endif
+WizardSizePercent=117,113
+WizardResizable=yes
+DisableReadyPage=no
 ; English unless Windows' display language is one of these.
 ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
@@ -99,17 +106,9 @@ Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}"; DestName: "MinHo
 Name: "{autoprograms}\Lampwin"; Filename: "{app}\MacWin.Settings.exe"; Comment: "{cm:ShortcutComment}"
 
 [Run]
-; The scheduled task runs MacWin with administrator rights without a UAC prompt (so
-; programs started as administrator are animated too); its logon trigger is the autostart.
-Filename: "{app}\MacWin.exe"; Parameters: "--install-task"; Flags: runhidden waituntilterminated; Tasks: autostart; StatusMsg: "{cm:RegisteringTask}"
-Filename: "{app}\MacWin.exe"; Parameters: "--install-task --no-logon"; Flags: runhidden waituntilterminated; Tasks: not autostart; StatusMsg: "{cm:RegisteringTask}"
-; The choice on the "Automatic updates" page, into the settings of the user who installs
-; (not the administrator's). A silent install is an update: the user's choice stays.
-Filename: "{app}\MacWin.exe"; Parameters: "--configure {code:UpdateSettings}"; Flags: runhidden waituntilterminated runasoriginaluser; Check: UpdateChoiceChanged
-; An update (installed silently by MacWin itself) starts the new version right away.
-Filename: "{app}\MacWin.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
+; File installation is complete and preferences have been checked before launch.
 Filename: "{app}\MacWin.exe"; Description: "{cm:LaunchMacWin}"; Flags: postinstall nowait runasoriginaluser skipifsilent
-Filename: "{app}\MacWin.Settings.exe"; Description: "{cm:OpenSettings}"; Flags: postinstall nowait runasoriginaluser unchecked skipifsilent
+Filename: "{app}\MacWin.Settings.exe"; Description: "{cm:OpenSettings}"; Flags: postinstall nowait runasoriginaluser unchecked skipifsilent; Check: CanOpenSettings
 
 [UninstallRun]
 Filename: "{app}\MacWin.exe"; Parameters: "--prepare-install ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "QuitMacWin"
@@ -130,10 +129,15 @@ const
 
 var
   DownloadPage: TDownloadWizardPage;
-  UpdatesPage: TInputOptionWizardPage;
+  StartupBox: TNewCheckBox;
+  UpdateMode: TNewComboBox;
+  UpdateLabel: TNewStaticText;
+  StartupKnown, EngineOnly, StartupFailed, ModeFailed: Boolean;
+  StartupDir: String;
+  UpdateBefore: Integer;
   RuntimeReady: Boolean;
-  RuntimeDownloaded: Boolean;
-  ChoiceKnown, AutomaticBefore: Boolean;
+  RuntimeDownloaded, RuntimeRestart: Boolean;
+  ChoiceKnown: Boolean;
   SameAccount: Boolean;
 
 #include "Maintenance.iss"
@@ -194,32 +198,132 @@ begin
                           SW_HIDE, ewWaitUntilTerminated, Choice) then
     begin
       ChoiceKnown := (Choice >= 10) and (Choice <= 12);
-      AutomaticBefore := Choice = 10;
+      if ChoiceKnown then UpdateBefore := Choice - 10;
     end;
-  UpdatesPage := CreateInputOptionPage(wpSelectTasks, CustomMessage('UpdatesTitle'), CustomMessage('UpdatesSubtitle'),
-                                       CustomMessage('UpdatesText'), False, False);
-  UpdatesPage.Add(CustomMessage('UpdatesAuto'));
-  UpdatesPage.Values[0] := AutomaticBefore;
+
+  // Keep the native directory chooser, keyboard order, DPI scaling and RTL mirroring.
+  // The ready page owns both decisions. Silent runs never consult these controls.
+  StartupBox := TNewCheckBox.Create(WizardForm);
+  StartupBox.Parent := WizardForm.ReadyPage;
+  StartupBox.Caption := CustomMessage('TaskPrivileges');
+  StartupBox.Height := ScaleY(38);
+  StartupBox.Anchors := [akLeft, akRight, akBottom];
+
+  UpdateLabel := TNewStaticText.Create(WizardForm);
+  UpdateLabel.Parent := WizardForm.ReadyPage;
+  UpdateLabel.Caption := CustomMessage('UpdatesTitle');
+  UpdateLabel.Anchors := [akLeft, akBottom];
+
+  UpdateMode := TNewComboBox.Create(WizardForm);
+  UpdateMode.Parent := WizardForm.ReadyPage;
+  UpdateMode.Style := csDropDownList;
+  UpdateMode.Anchors := [akLeft, akRight, akBottom];
+  UpdateLabel.FocusControl := UpdateMode;
+  if ChoiceKnown then
+  begin
+    UpdateMode.Items.Add(CustomMessage('UpdatesAuto'));
+    UpdateMode.Items.Add(CustomMessage('ManualUpdates'));
+    UpdateMode.Items.Add(CustomMessage('NoUpdates'));
+    UpdateMode.ItemIndex := UpdateBefore;
+  end else
+  begin
+    UpdateMode.Items.Add(CustomMessage('KeepSettings'));
+    UpdateMode.ItemIndex := 0;
+    UpdateMode.Enabled := False;
+  end;
+
+  UpdateMode.Left := WizardForm.ReadyMemo.Left;
+  UpdateMode.Width := WizardForm.ReadyMemo.Width;
+  UpdateMode.Top := WizardForm.ReadyMemo.Top + WizardForm.ReadyMemo.Height - UpdateMode.Height;
+  UpdateLabel.Left := UpdateMode.Left;
+  UpdateLabel.Top := UpdateMode.Top - UpdateLabel.Height - ScaleY(5);
+  StartupBox.Left := UpdateMode.Left;
+  StartupBox.Width := UpdateMode.Width;
+  StartupBox.Top := UpdateLabel.Top - StartupBox.Height - ScaleY(8);
+  WizardForm.ReadyMemo.Height := StartupBox.Top - WizardForm.ReadyMemo.Top - ScaleY(8);
+end;
+
+function CanOpenSettings: Boolean;
+begin
+  Result := RuntimeReady;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = UpdatesPage.ID) and not ChoiceKnown;
+  Result := PageID = wpSelectTasks;
 end;
 
-function UpdateChoiceChanged: Boolean;
+function UpdateReadyMemo(Space, NewLine, UserInfo, DirInfo, TypeInfo, ComponentsInfo,
+                         GroupInfo, TasksInfo: String): String;
 begin
-  Result := not WizardSilent and ChoiceKnown and (UpdatesPage.Values[0] <> AutomaticBefore);
+  Result := DirInfo;
+  if Result = '' then Result := ExpandConstant('{app}');
+  Result := 'Lampwin {#AppVersion}' + NewLine + NewLine + Result;
+  if RuntimeReady then Result := Result + NewLine + NewLine + CustomMessage('RuntimeReady')
+  else Result := Result + NewLine + NewLine + CustomMessage('RuntimeNeeded');
 end;
 
-// --configure arguments for the "Automatic updates" page. Off keeps the daily check: the
-// settings window then offers each new version.
-function UpdateSettings(Param: String): String;
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Choice, PreviousHeight, Extra: Integer;
 begin
-  if UpdatesPage.Values[0] then
-    Result := 'updateCheck=1 updateAutoInstall=1'
-  else
-    Result := 'updateAutoInstall=0';
+  if (CurPageID = wpReady) and not WizardSilent then
+  begin
+    WizardForm.PageNameLabel.Caption := CustomMessage('SetupOptions');
+    if StartupDir <> ExpandConstant('{app}') then
+    begin
+      StartupDir := ExpandConstant('{app}');
+      StartupBox.Caption := CustomMessage('TaskPrivileges');
+      StartupKnown := not FileExists(ExpandConstant('{app}\MacWin.exe'));
+      StartupBox.Checked := WizardIsTaskSelected('autostart');
+      if not StartupKnown and RuntimeReady then
+        if ExecAsOriginalUser(ExpandConstant('{tmp}\MacWin.Settings.exe'),
+             '--query-startup "' + ExpandConstant('{app}\MacWin.exe') + '"', '',
+             SW_HIDE, ewWaitUntilTerminated, Choice) then
+        begin
+          StartupKnown := (Choice = 20) or (Choice = 21);
+          if StartupKnown then StartupBox.Checked := Choice = 21;
+        end;
+      StartupBox.Enabled := StartupKnown;
+      if not StartupKnown then
+      begin
+        StartupBox.Checked := False;
+        StartupBox.Caption := CustomMessage('GroupStartup') + ' ' + CustomMessage('KeepSettings');
+      end;
+    end;
+  end;
+  if CurPageID = wpFinished then
+  begin
+    if StartupFailed or ModeFailed or EngineOnly or RuntimeRestart then
+    begin
+      PreviousHeight := WizardForm.FinishedLabel.Height;
+      WizardForm.FinishedLabel.Caption := '';
+      if StartupFailed then WizardForm.FinishedLabel.Caption := CustomMessage('StartupFailed') + #13#10;
+      if ModeFailed then WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + CustomMessage('ModeFailed') + #13#10;
+      if RuntimeRestart then
+        WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + CustomMessage('RuntimeRestart')
+      else if EngineOnly then
+        WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + CustomMessage('SettingsUnavailable') + #13#10 + DesktopRuntimePage;
+      // Longer translated recovery instructions must not overlap the launch choices.
+      WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
+      Extra := WizardForm.FinishedLabel.Height - PreviousHeight;
+      if (Extra > 0) and WizardForm.RunList.Visible then
+      begin
+        WizardForm.RunList.Top := WizardForm.RunList.Top + Extra;
+        if WizardForm.RunList.Height > Extra + ScaleY(52) then
+          WizardForm.RunList.Height := WizardForm.RunList.Height - Extra;
+      end;
+    end;
+  end;
+end;
+
+function UpdateSettings: String;
+begin
+  case UpdateMode.ItemIndex of
+    0: Result := 'updateCheck=1 updateAutoInstall=1';
+    1: Result := 'updateCheck=1 updateAutoInstall=0';
+    2: Result := 'updateCheck=0';
+  end;
 end;
 
 // Runs the Microsoft runtime installer quietly. 3010 = done, restart pending; 1638 =
@@ -232,27 +336,40 @@ begin
      (CompareText(GetSHA256OfFile(Installer), DesktopRuntimeSHA256) <> 0) then
   begin
     Log('Runtime package unavailable or invalid');
-    SuppressibleMsgBox(FmtMessage(CustomMessage('DotNetFailed'), ['SHA-256', DesktopRuntimePage]),
-                       mbInformation, MB_OK, IDOK);
+    RuntimeReady := False;
     Exit;
   end;
   WizardForm.StatusLabel.Caption := CustomMessage('DotNetInstalling');
   if Exec(Installer, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
      ((ResultCode = 0) or (ResultCode = 3010) or (ResultCode = 1638)) then
+  begin
+    // A successful probe and a pending Windows restart are independent.
+    // Never force a restart, especially during an unattended update.
+    if ResultCode = 3010 then RuntimeRestart := True;
     RuntimeReady := HasDesktopRuntime10;
-  if not RuntimeReady then
-    SuppressibleMsgBox(FmtMessage(CustomMessage('DotNetFailed'), [IntToStr(ResultCode), DesktopRuntimePage]),
-                       mbInformation, MB_OK, IDOK);
+  end;
+  if not RuntimeReady then Log('Runtime setup returned ' + IntToStr(ResultCode));
 end;
 
-// Interactive install: download the runtime (with a progress page) after "Install".
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Answer: Integer;
+  Detail: String;
 begin
   Result := True;
-  if (CurPageID = wpReady) and not RuntimeReady then
+  if WizardSilent or (CurPageID <> wpReady) then Exit;
+  if StartupKnown then
   begin
-    DownloadPage.Clear;
+    if StartupBox.Checked then WizardSelectTasks('autostart')
+    else WizardSelectTasks('!autostart');
+  end;
+  EngineOnly := False;
+  while not RuntimeReady do
+  begin
+    Result := False;
     RuntimeDownloaded := False;
+    Detail := '.NET 10';
+    DownloadPage.Clear;
     DownloadPage.Add(DesktopRuntimeUrl, DesktopRuntimeFile, DesktopRuntimeSHA256);
     DownloadPage.Show;
     try
@@ -260,15 +377,31 @@ begin
         DownloadPage.Download;
         RuntimeDownloaded := True;
       except
-        // Offline or blocked: MacWin installs anyway, the message says where to get it.
-        if not DownloadPage.AbortedByUser then
-          SuppressibleMsgBox(FmtMessage(CustomMessage('DotNetFailed'), [GetExceptionMessage, DesktopRuntimePage]),
-                             mbInformation, MB_OK, IDOK);
+        if DownloadPage.AbortedByUser then Exit;
+        Detail := GetExceptionMessage;
       end;
     finally
       DownloadPage.Hide;
     end;
+    if RuntimeDownloaded then InstallDesktopRuntime(ExpandConstant('{tmp}\'+ DesktopRuntimeFile));
+    if not RuntimeReady then
+    begin
+      if RuntimeRestart then
+        Answer := TaskDialogMsgBox(CustomMessage('SettingsUnavailable'), CustomMessage('RuntimeRestart'),
+          mbInformation, MB_OKCANCEL, [CustomMessage('EngineOnly')], 0)
+      else
+        Answer := TaskDialogMsgBox(CustomMessage('SettingsUnavailable'),
+          FmtMessage(CustomMessage('DotNetFailed'), [Detail, DesktopRuntimePage]), mbError,
+          MB_YESNOCANCEL, [CustomMessage('RetryRuntime'), CustomMessage('EngineOnly')], 0);
+      if (Answer = IDNO) or (Answer = IDOK) then
+      begin
+        EngineOnly := True;
+        Break;
+      end;
+      if Answer <> IDYES then Exit;
+    end;
   end;
+  Result := True;
 end;
 
 // An installer must wait for a clean shutdown of the specific installation.
@@ -284,6 +417,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  if WizardSilent then StartupKnown := not FileExists(ExpandConstant('{app}\MacWin.exe'));
   if WizardSilent and not RuntimeReady then
   try
     RuntimeDownloaded := False;
@@ -292,8 +426,15 @@ begin
   except
     Log('.NET runtime download failed: ' + GetExceptionMessage);
   end;
-  if not RuntimeReady and RuntimeDownloaded then
+  if WizardSilent and not RuntimeReady and RuntimeDownloaded then
     InstallDesktopRuntime(ExpandConstant('{tmp}\' + DesktopRuntimeFile));
+  // Never trade a working installation for an inaccessible panel during an update.
+  if not RuntimeReady and not EngineOnly and FileExists(ExpandConstant('{app}\MacWin.exe')) then
+  begin
+    if RuntimeRestart then Result := CustomMessage('RuntimeRestart')
+    else Result := FmtMessage(CustomMessage('DotNetFailed'), ['.NET 10', DesktopRuntimePage]);
+    Exit;
+  end;
   Result := CustomMessage('CloseFailed');
   if not PrepareHost(ExpandConstant('{tmp}\MacWin.exe')) then Exit;
   Result := CustomMessage('BackupFailed');
@@ -305,10 +446,61 @@ begin
   if Result <> '' then UndoReplacement;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+// Check all executable payloads before dropping the previous installation.
+// The digests are computed by ISPP from the build that is actually packaged.
+function VerifiedPayload: Boolean;
 begin
-  // Inno has completed file installation. Do not remove any saved file earlier.
-  if CurStep = ssPostInstall then DiscardRecovery;
+  Result := False;
+  if not SameDigest(ExpandConstant('{app}\MacWin.exe'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWin.exe"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWinHook64.dll'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWinHook64.dll"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWinHook32.dll'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWinHook32.dll"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWinHelper32.exe'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWinHelper32.exe"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWin.Settings.exe'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWin.Settings.exe"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWin.Settings.dll'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWin.Settings.dll"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWin.Settings.runtimeconfig.json'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWin.Settings.runtimeconfig.json"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWin.Settings.deps.json'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWin.Settings.deps.json"))}') then Exit;
+  if not SameDigest(ExpandConstant('{app}\MacWinTestWindow.exe'), '{#LowerCase(GetSHA256OfFile(AddBackslash(Bin) + "MacWinTestWindow.exe"))}') then Exit;
+  Result := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Exe, Args: String;
+  Status: Integer;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if not VerifiedPayload then
+  begin
+    Log('Payload verification failed before startup registration');
+    UndoReplacement;
+    RaiseException(CustomMessage('VerifyFailed'));
+  end;
+  DiscardRecovery;
+  Exe := ExpandConstant('{app}\MacWin.exe');
+  // Existing silent updates keep the actual scheduled task, including its owner
+  // and logon trigger. Setup's saved task choice may predate a Settings edit.
+  if StartupKnown then
+  begin
+    WizardForm.StatusLabel.Caption := CustomMessage('RegisteringTask');
+    Args := '--install-task';
+    if (WizardSilent and not WizardIsTaskSelected('autostart')) or
+       (not WizardSilent and not StartupBox.Checked) then Args := Args + ' --no-logon';
+    if not Exec(Exe, Args, '', SW_HIDE, ewWaitUntilTerminated, Status) or (Status <> 0) then
+    begin
+      StartupFailed := True;
+      Log('Startup task failed: ' + IntToStr(Status));
+    end;
+  end;
+  if not WizardSilent and ChoiceKnown and (UpdateMode.ItemIndex <> UpdateBefore) then
+    if not ExecAsOriginalUser(Exe, '--configure ' + UpdateSettings, '', SW_HIDE, ewWaitUntilTerminated, Status)
+       or (Status <> 0) then
+    begin
+      ModeFailed := True;
+      Log('Preferences failed: ' + IntToStr(Status));
+    end;
+  if WizardSilent then
+    if not ExecAsOriginalUser(Exe, '--background', '', SW_SHOWNORMAL, ewNoWait, Status) then
+      Log('Background launch failed: ' + IntToStr(Status));
 end;
 
 procedure DeinitializeSetup;
@@ -335,7 +527,8 @@ begin
     if not SameAccount then Exit;
     Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
     if RegQueryStringValue(HKCU, Key, 'MacWin', Command) then
-      if (CompareText(Trim(Command), Exe) = 0) or (CompareText(Trim(Command), '"' + Exe + '"') = 0) then
+      if (CompareText(Trim(Command), Exe) = 0) or (CompareText(Trim(Command), '"' + Exe + '"') = 0) or
+         (CompareText(Trim(Command), '"' + Exe + '" --background') = 0) then
         RegDeleteValue(HKCU, Key, 'MacWin');
   end;
   if (CurUninstallStep = usPostUninstall) and SameAccount and not UninstallSilent then

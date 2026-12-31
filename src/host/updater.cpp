@@ -2,6 +2,7 @@
 // MacWin - Copyright (C) 2026 IMoggsYou. Created by IMoggsYou: https://github.com/IMoggsYou/Lampwin
 
 #include "host/updater.h"
+#include "common/names.h"
 #include <system_error>
 #include <bcrypt.h>
 #include <stdio.h>
@@ -246,13 +247,13 @@ bool Sha256File(HANDLE f, std::wstring* hex) {
 }
 
 std::wstring UpdatesDir() {
-    std::wstring dir = LocalDataDir() + L"\\updates";
+    std::wstring dir = LocalDataDir() + L"\\updates" MACWIN_FILE_SUFFIX;
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir;
 }
 
 std::wstring StatePath() {
-    return LocalDataDir() + L"\\update.json";
+    return LocalDataDir() + L"\\update" MACWIN_FILE_SUFFIX L".json";
 }
 
 }  // namespace

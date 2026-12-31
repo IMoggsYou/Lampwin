@@ -40,7 +40,15 @@ public static class SmoothScroll
         target = Math.Clamp(target - e.Delta * 0.9, 0, sv.ScrollableHeight);
         sv.SetValue(TargetProperty, target);
 
-        var anim = new DoubleAnimation(sv.VerticalOffset, target, TimeSpan.FromMilliseconds(260))
+        if (!Motion.On)
+        {
+            sv.BeginAnimation(OffsetProperty, null);
+            sv.SetValue(TargetProperty, -1.0);
+            sv.ScrollToVerticalOffset(target);
+            return;
+        }
+
+        var anim = new ControlTransition(sv.VerticalOffset, target, TimeSpan.FromMilliseconds(260))
         {
             EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut },
         };

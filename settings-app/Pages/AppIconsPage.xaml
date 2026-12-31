@@ -11,7 +11,7 @@
     <StackPanel>
         <Border Style="{StaticResource Group}">
             <c:SettingRow Title="{l:Tr settings.icons.enabled.title}" Description="{l:Tr settings.icons.enabled.description}">
-                <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding AppIcons}"/>
+                <CheckBox x:Name="EnableIcons" Style="{StaticResource MacSwitch}" IsChecked="{Binding AppIcons}"/>
             </c:SettingRow>
         </Border>
 
@@ -27,13 +27,53 @@
             <StackPanel>
                 <c:SettingRow x:Name="SetsRow" Title="{l:Tr settings.icons.sets.title}"
                               Description="{l:Tr settings.icons.sets.description}">
-                    <StackPanel Orientation="Horizontal">
+                    <WrapPanel>
                         <Button x:Name="SaveSetButton" Style="{StaticResource MacButton}" Margin="0,0,8,0"
                                 Content="{l:Tr settings.icons.sets.save}" Click="SaveSet_Click"/>
                         <Button x:Name="LoadSetButton" Style="{StaticResource MacButton}"
                                 Content="{l:Tr settings.icons.sets.load}" Click="LoadSet_Click"/>
-                    </StackPanel>
+                    </WrapPanel>
                 </c:SettingRow>
+                <StackPanel x:Name="SetReview" Visibility="Collapsed" Margin="16,2,16,16" PreviewKeyDown="Review_KeyDown">
+                    <TextBlock Text="{l:Tr settings.icons.sets.confirm}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="ChangeSummary" Style="{StaticResource Text.Secondary}" Margin="0,6,0,8"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <ListBox x:Name="Changes" MaxHeight="178" Background="Transparent" BorderThickness="0"
+                             HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Foreground="{DynamicResource Brush.Text}"
+                             AutomationProperties.Name="{l:Tr settings.icons.sets.title}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,3" ToolTip="{Binding Description}" AutomationProperties.Name="{Binding Description}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.25*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <DockPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <Image Width="24" Height="24" Margin="0,0,6,0" Source="{Binding PreviousImage}"/>
+                                        <TextBlock Text="{Binding Before}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <Path Grid.Column="2" Data="M0,5 H12 M7,0 L12,5 7,10" StrokeThickness="1.4"
+                                          VerticalAlignment="Center" Stroke="{DynamicResource Brush.TextSecondary}" Margin="9,0"/>
+                                    <DockPanel Grid.Column="3" VerticalAlignment="Center">
+                                        <Image Width="24" Height="24" Margin="0,0,6,0" Source="{Binding NextImage}"/>
+                                        <TextBlock Text="{Binding After}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
+                        <Button x:Name="CancelSet" Content="{l:Tr settings.list.cancel}" Click="CancelReview_Click"
+                                Style="{StaticResource MacButton}" Margin="0,0,8,0"/>
+                        <Button x:Name="ApplySet" Content="{l:Tr settings.privacy.apply}" Click="ApplyReview_Click"
+                                Style="{StaticResource MacPrimaryButton}"/>
+                    </WrapPanel>
+                </StackPanel>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow x:Name="MatchRow" Title="{l:Tr settings.icons.match.title}"
                               Description="{l:Tr settings.icons.match.description}">
@@ -60,14 +100,24 @@
             <StackPanel>
                 <c:SettingRow x:Name="ImportRow" Title="{l:Tr settings.icons.import.title}"
                               Description="{l:Tr settings.icons.import.description}">
-                    <StackPanel Orientation="Horizontal">
+                    <WrapPanel>
                         <Button x:Name="ImportFilesButton" Style="{StaticResource MacButton}" Margin="0,0,8,0"
                                 Content="{l:Tr settings.icons.import.files}" Click="ImportFiles_Click"/>
                         <Button x:Name="ImportFolderButton" Style="{StaticResource MacButton}"
                                 Content="{l:Tr settings.icons.import.folder}" Click="ImportFolder_Click"/>
-                    </StackPanel>
+                    </WrapPanel>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
+                <ListBox x:Name="Skipped" Visibility="Collapsed" MaxHeight="148" Margin="14,8,14,4"
+                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Brush.TextSecondary}"
+                         AutomationProperties.Name="{l:Tr settings.icons.import.title}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,2"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
                 <TextBlock x:Name="EmptyText" Style="{StaticResource Text.Secondary}" Margin="14,14,14,16"
                            Text="{l:Tr settings.icons.empty}"/>
                 <ItemsControl x:Name="Rows" Focusable="False">
@@ -82,15 +132,15 @@
                                 </Grid.ColumnDefinitions>
                                 <Image Width="40" Height="40" Source="{Binding Preview}" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{DynamicResource Brush.Text}"
+                                    <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" FontSize="13" Foreground="{DynamicResource Brush.Text}"
                                                TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="{Binding Status}" Style="{StaticResource Text.Secondary}" Margin="0,2,0,0"
                                                TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
-                                <ComboBox Grid.Column="2" Style="{StaticResource MacComboBox}" Width="230"
+                                <ComboBox Grid.Column="2" Style="{StaticResource MacComboBox}" MinWidth="130" MaxWidth="210" AutomationProperties.Name="{Binding Name}"
                                           ItemsSource="{Binding Options}" DisplayMemberPath="Label"
                                           SelectedItem="{Binding Selected, Mode=TwoWay}" VerticalAlignment="Center"/>
-                                <Button Grid.Column="3" Style="{StaticResource ListToolButton}" Content="−" Margin="8,0,0,0"
+                                <Button Grid.Column="3" Style="{StaticResource MacButton}" Content="{l:Tr settings.list.remove}" AutomationProperties.HelpText="{Binding Name}" Margin="8,0,0,0"
                                         VerticalAlignment="Center" Click="Remove_Click"/>
                             </Grid>
                         </DataTemplate>

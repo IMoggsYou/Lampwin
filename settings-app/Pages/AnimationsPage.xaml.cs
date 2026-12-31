@@ -43,22 +43,24 @@ public partial class AnimationsPage : UserControl
         }
     }
 
-    private void TryReal_Click(object sender, RoutedEventArgs e)
-    {
-        if (EnsureRunning()) HostControl.TryOnRealWindow();
-    }
+    private async void TryReal_Click(object sender, RoutedEventArgs e) => await TestWindow(sender, HostControl.TryOnRealWindow);
 
-    private void TryOpenClose_Click(object sender, RoutedEventArgs e)
-    {
-        if (EnsureRunning()) HostControl.TryOpenClose();
-    }
+    private async void TryOpenClose_Click(object sender, RoutedEventArgs e) => await TestWindow(sender, HostControl.TryOpenClose);
 
-    private bool EnsureRunning()
+    private async Task TestWindow(object sender, Func<bool> launch)
     {
-        if (HostControl.IsRunning) return true;
-        MessageBox.Show(Window.GetWindow(this), Loc.T("settings.animations.notRunning"), Project.Name,
-                        MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK,
-                        Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None);
-        return false;
+        if (App.Snapshot || sender is not Button button) return;
+        if (!HostControl.IsRunning && MessageBox.Show(Window.GetWindow(this), Loc.T("settings.animations.notRunning"),
+                Project.Name, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No,
+                Loc.IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : MessageBoxOptions.None)
+            != MessageBoxResult.Yes) return;
+        button.IsEnabled = false;
+        try
+        {
+            bool ready = await HostControl.EnsureRunningAsync();
+            if (IsLoaded && (!ready || !launch()) && Window.GetWindow(this) is MainWindow window)
+                window.ShowOperationFailure();
+        }
+        finally { button.IsEnabled = true; }
     }
 }

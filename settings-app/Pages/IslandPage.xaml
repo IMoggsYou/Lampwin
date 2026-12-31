@@ -7,6 +7,36 @@
              xmlns:c="clr-namespace:MacWin.Settings.Controls"
              xmlns:l="clr-namespace:MacWin.Settings">
     <StackPanel>
+        <Border Style="{StaticResource Group}" Padding="0" CornerRadius="12">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
+                    <GradientStop Color="#293E69" Offset="0"/>
+                    <GradientStop Color="#526095" Offset="0.58"/>
+                    <GradientStop Color="#8E6995" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
+            <Border Background="#08080A" Margin="20,22" CornerRadius="30" HorizontalAlignment="Center"
+                    Padding="10,8,18,8" FlowDirection="LeftToRight">
+                <Border.Effect>
+                    <DropShadowEffect Direction="270" BlurRadius="15" ShadowDepth="4" Opacity=".30"/>
+                </Border.Effect>
+                <DockPanel>
+                    <Border Background="#242232" Width="36" Height="36" CornerRadius="11">
+                        <Path Data="M0 22 L9 6 L17 19 L22 12 L31 26 H0 Z" Margin="3"
+                              Fill="#CBABFF" Stretch="Uniform"/>
+                    </Border>
+                    <Path DockPanel.Dock="Right" Data="M1 10 V15 M5 5 V19 M9 2 V22 M13 7 V17 M17 4 V20 M21 9 V15"
+                          Stroke="#C7A8FF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          VerticalAlignment="Center"/>
+                    <StackPanel VerticalAlignment="Center" Margin="12,0,26,0" MaxWidth="190">
+                        <TextBlock Foreground="White" FontWeight="SemiBold" Text="{l:Tr settings.island.music.title}"
+                                   TextWrapping="Wrap" FlowDirection="{Binding FlowDirection, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                        <TextBlock Foreground="#C5C6CB" FontSize="12" Text="{l:Tr settings.nav.island}"
+                                   FlowDirection="{Binding FlowDirection, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Border>
         <Border Style="{StaticResource Group}">
             <c:SettingRow Title="{l:Tr settings.island.enabled.title}"
                           Description="{l:Tr settings.island.enabled.description}">

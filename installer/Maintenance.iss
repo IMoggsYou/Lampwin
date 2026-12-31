@@ -72,7 +72,7 @@ function SameDigest(const Path, Expected: String): Boolean;
 begin
   Result := False;
   try
-    if PlainFile(Path) then Result := GetSHA256OfFile(Path) = Expected;
+    if PlainFile(Path) then Result := CompareText(GetSHA256OfFile(Path), Expected) = 0;
   except
     Log('Cannot verify ' + Path + ' - ' + GetExceptionMessage);
   end;

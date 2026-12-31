@@ -13,6 +13,7 @@
 #include "common/ipc.h"
 #include "common/strutil.h"
 #include "host/app_icon.h"
+#include "host/build_channel.h"
 #include "host/crash.h"
 #include "host/desktop/appearance.h"
 #include "host/desktop/hot_corners.h"
@@ -102,7 +103,7 @@ private:
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void AddTrayIcon();
     void UpdateTrayIcon();
-    void ShowMenu();
+    void ShowMenu(WPARAM anchor);
     void ShowBalloon(const std::wstring& title, const std::wstring& text, BalloonAction action);
     void OnUpdateEvent(WPARAM event);
     void ShowUpdateDialog();
@@ -349,6 +350,11 @@ void App::Shutdown() {
     Log(L"bye");
 }
 
+std::wstring TrayCaption(bool enabled) {
+    const auto& text = i18n::T(enabled ? L"host.tray.tooltip.on" : L"host.tray.tooltip.off");
+    return channel::development ? i18n::F(L"host.channel.dev", text) : text;
+}
+
 void App::AddTrayIcon() {
     NOTIFYICONDATAW nid = {sizeof(nid)};
     nid.hWnd = hwnd_;
@@ -356,8 +362,7 @@ void App::AddTrayIcon() {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_APP_TRAY;
     nid.hIcon = settings_.Get().enabled ? iconOn_ : iconOff_;
-    wcsncpy(nid.szTip, i18n::T(settings_.Get().enabled ? L"host.tray.tooltip.on" : L"host.tray.tooltip.off").c_str(),
-            ARRAYSIZE(nid.szTip) - 1);
+    wcsncpy(nid.szTip, TrayCaption(settings_.Get().enabled).c_str(), ARRAYSIZE(nid.szTip) - 1);
     trayAdded_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
     nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
@@ -369,8 +374,7 @@ void App::UpdateTrayIcon() {
     nid.uID = 1;
     nid.uFlags = NIF_ICON | NIF_TIP;
     nid.hIcon = settings_.Get().enabled ? iconOn_ : iconOff_;
-    wcsncpy(nid.szTip, i18n::T(settings_.Get().enabled ? L"host.tray.tooltip.on" : L"host.tray.tooltip.off").c_str(),
-            ARRAYSIZE(nid.szTip) - 1);
+    wcsncpy(nid.szTip, TrayCaption(settings_.Get().enabled).c_str(), ARRAYSIZE(nid.szTip) - 1);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -395,7 +399,7 @@ void App::OnUpdateEvent(WPARAM event) {
         if (updater_.Status() != L"downloading" || updater_.InstallerPath().empty()) return;
         const auto& s = settings_.Get();
         const bool install = MayInstallUpdate(updater_.Available().version, manualInstall_, s.updateCheck,
-                                              s.updateAutoInstall);
+                                              !channel::development && s.updateAutoInstall);
         manualInstall_.clear();
         if (install) RunInstaller();
         updater_.ReleaseInstaller(!install);
@@ -403,7 +407,7 @@ void App::OnUpdateEvent(WPARAM event) {
     }
     if (updater_.Status() == L"failedInstall") manualInstall_.clear();
     if (updater_.Status() != L"available") return;
-    if (settings_.Get().updateCheck && settings_.Get().updateAutoInstall) {
+    if (!channel::development && settings_.Get().updateCheck && settings_.Get().updateAutoInstall) {
         updater_.Download();
     } else if (updater_.ShouldNotify()) {
         Release r = updater_.Available();
@@ -462,9 +466,9 @@ void App::RunInstaller() {
         return;
     }
     // A silent install shows nothing when it fails: its log says why.
-    std::wstring args = settings_.Get().updateAutoInstall ? L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-                                                          : L"/SILENT /SUPPRESSMSGBOXES /NORESTART";
-    args += L" /LOG=\"" + LocalDataDir() + L"\\updates\\install.log\"";
+    std::wstring args = !channel::development && settings_.Get().updateAutoInstall
+                            ? L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" : L"/SILENT /SUPPRESSMSGBOXES /NORESTART";
+    args += L" /LOG=\"" + LocalDataDir() + L"\\updates" MACWIN_FILE_SUFFIX L"\\install.log\"";
     SHELLEXECUTEINFOW sei = {sizeof(sei)};
     sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = elevated_ ? L"open" : L"runas";   // the installer needs administrator rights
@@ -682,7 +686,7 @@ void App::CheckGame() {
     }
 }
 
-void App::ShowMenu() {
+void App::ShowMenu(WPARAM anchor) {
     const HostSettings& s = settings_.Get();
     HMENU menu = CreatePopupMenu();
     // Right-to-left languages: items aligned and read from the right.
@@ -710,8 +714,20 @@ void App::ShowMenu() {
     std::wstring quit = i18n::T(L"host.menu.quit") + L"\tCtrl+Alt+Shift+F12";
     AppendMenuW(menu, MF_STRING | rtl, ID_QUIT, quit.c_str());
 
-    POINT pt;
-    GetCursorPos(&pt);
+    // NOTIFYICON_VERSION_4 supplies signed screen coordinates. Keyboard invocation
+    // must stay at the tray even when the pointer is over a different monitor.
+    POINT pt = {(short)LOWORD(anchor), (short)HIWORD(anchor)};
+    if (pt.x == -1 && pt.y == -1) {
+        NOTIFYICONIDENTIFIER icon = {sizeof(icon)};
+        icon.hWnd = hwnd_;
+        icon.uID = 1;
+        RECT rect = {};
+        if (SUCCEEDED(Shell_NotifyIconGetRect(&icon, &rect))) {
+            pt = {(rect.left + rect.right) / 2, rect.top};
+        } else {
+            GetCursorPos(&pt);
+        }
+    }
     SetForegroundWindow(hwnd_);   // required so the menu closes when clicking elsewhere
     UINT flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | (i18n::IsRightToLeft() ? TPM_LAYOUTRTL : 0);
     UINT cmd = TrackPopupMenu(menu, flags, pt.x, pt.y, 0, hwnd_, nullptr);
@@ -846,7 +862,7 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     OpenSettingsApp();   // left click: the settings window
                     break;
                 case WM_CONTEXTMENU:
-                    ShowMenu();          // right click: the quick menu
+                    ShowMenu(wp);
                     break;
                 case NIN_BALLOONUSERCLICK: {
                     BalloonAction action = balloon_;
@@ -922,7 +938,7 @@ bool InstalledImage(HANDLE process, const std::wstring& directory, const wchar_t
 // The settings window flushes its editor on WM_CLOSE. If that is cancelled,
 // a modal dialog is open, or termination cannot be confirmed, leave the files alone.
 bool CloseInstalledSettings(const std::wstring& directory) {
-    HANDLE single = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\MacWin_SettingsApp_v1");
+    HANDLE single = OpenMutexW(SYNCHRONIZE, FALSE, MACWIN_SETTINGS_APP);
     if (!single) return GetLastError() == ERROR_FILE_NOT_FOUND;
     struct Search {
         const std::wstring& directory;
@@ -953,8 +969,8 @@ bool CloseInstalledSettings(const std::wstring& directory) {
 }
 
 // --quit: asks a running instance (possibly elevated) to shut down and waits for it.
-int QuitRunning(const std::wstring& directory = {}) {
-    HWND running = FindWindowW(MACWIN_HOST_WNDCLASS, nullptr);
+int QuitRunning(const std::wstring& directory = {}, bool peer = false) {
+    HWND running = FindWindowW(peer ? MACWIN_PEER_CLASS : MACWIN_HOST_WNDCLASS, nullptr);
     if (!running) return directory.empty() || CloseInstalledSettings(directory) ? 0 : 1;
     DWORD pid = 0;
     if (!GetWindowThreadProcessId(running, &pid) || !pid) return 1;
@@ -970,18 +986,13 @@ int QuitRunning(const std::wstring& directory = {}) {
     // The host owns the single-instance mutex until shutdown finishes. An
     // unelevated caller may be allowed to wait on it but not on the process.
     bool mutex = !h;
-    if (mutex) h = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, MACWIN_SINGLE_INSTANCE);
-    UINT quit = RegisterWindowMessageW(MACWIN_QUIT_MESSAGE);
-    if (!quit || !PostMessageW(running, quit, 0, 0)) {
-        if (h) CloseHandle(h);
-        return 1;
-    }
-    if (!h) return 1;   // shutdown requested, but completion cannot be confirmed
-    DWORD result = WaitForSingleObject(h, 15000);
-    bool finished = result == WAIT_OBJECT_0 || (mutex && result == WAIT_ABANDONED);
-    if (mutex && finished) ReleaseMutex(h);
-    CloseHandle(h);
-    return finished ? 0 : result == WAIT_TIMEOUT ? 2 : 1;
+    if (mutex) h = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE,
+                               peer ? MACWIN_PEER_INSTANCE : MACWIN_SINGLE_INSTANCE);
+    UINT quit = RegisterWindowMessageW(peer ? MACWIN_PEER_QUIT : MACWIN_QUIT_MESSAGE);
+    if (peer && !h) return 1;
+    const int result = channel::RequestStop(running, pid, quit, h, mutex, 15000);
+    if (h) CloseHandle(h);
+    return result;
 }
 
 // --overview: shows (or hides) the running instance's window overview.
@@ -1071,10 +1082,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     const bool fromTask = has(L"--task");
     const bool elevated = IsElevated();
-    // The installed copy, started normally (Start menu, settings app): hand over to the
-    // scheduled task, which runs us elevated without a UAC prompt.
-    if (!elevated && !fromTask && IsInSecureLocation() && TaskExists() && RunTask()) return 0;
-    if (elevated && !IsInSecureLocation()) {
+    const bool installed = IsInSecureLocation();
+    if (elevated && !installed) {
         SettingsStore store;
         store.InitPath();
         store.Load();
@@ -1083,13 +1092,40 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // One instance per session. An elevated instance's mutex can't even be opened from
-    // a standard one (access denied), which means the same.
-    HANDLE single = CreateMutexW(nullptr, TRUE, MACWIN_SINGLE_INSTANCE);
-    DWORD singleErr = GetLastError();
-    if (!single || singleErr == ERROR_ALREADY_EXISTS || FindWindowW(MACWIN_HOST_WNDCLASS, nullptr)) {
-        if (single) CloseHandle(single);
-        if (fromTask) return 0;
+    const bool background = fromTask || has(L"--background");
+    const auto action = channel::Decide(FindWindowW(MACWIN_HOST_WNDCLASS, nullptr) != nullptr,
+                                        FindWindowW(MACWIN_PEER_CLASS, nullptr) != nullptr, background);
+    if (action == channel::Start::Ignore) return 0;
+    auto switchError = []() {
+        SettingsStore store;
+        store.InitPath();
+        store.Load();
+        i18n::Init(store.Get().language);
+        i18n::Message(nullptr, i18n::T(L"host.error.switchChannel"), MB_ICONWARNING);
+        return 1;
+    };
+    if (action == channel::Start::Switch) {
+        // Check the target before asking the current engine to release the desktop.
+        wchar_t path[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+        if (!length || length >= ARRAYSIZE(path)) return switchError();
+        const std::wstring base(path, length);
+        const auto dll = base.substr(0, base.find_last_of(L'\\') + 1) + L"MacWinHook64.dll";
+        SettingsStore store;
+        store.InitPath();
+        if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES || !store.Load() ||
+            QuitRunning({}, true) != 0) return switchError();
+    }
+    // Only the interactive launcher may request a handoff. A scheduled
+    // logon, an installer restart or an autostart entry must never take over.
+    if (action != channel::Start::Reuse && !channel::development && !elevated && !fromTask &&
+        installed && TaskExists() && RunTask()) return 0;
+
+    channel::DesktopOwner owner;
+    if (action == channel::Start::Reuse || !owner.Take()) {
+        if (background) return 0;
+        if (!FindWindowW(MACWIN_HOST_WNDCLASS, nullptr)) return switchError();
+        if (has(L"--activate")) return 0;
         // Started again (Start menu, a desktop shortcut): show the settings instead.
         wchar_t exe[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -1122,6 +1158,5 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
     app.Shutdown();
     LogClose();
-    if (single) CloseHandle(single);
     return code;
 }

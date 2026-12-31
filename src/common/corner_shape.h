@@ -26,4 +26,18 @@ inline void CornerShape(float radius, float smoothing, float w, float h, float* 
     *exponent = 0.69314718f / -logf(1.0f - diag);
 }
 
+// Area of a pixel inside the tangent half-plane. Projecting a square
+// onto the normal gives a trapezoid, with triangular tails at a diagonal.
+// Keep in sync with EdgeCoverage in genie.hlsl.
+inline float EdgeCoverage(float d, float nx, float ny) {
+    const float a = fmaxf(fabsf(nx), fabsf(ny)), b = fminf(fabsf(nx), fabsf(ny));
+    const float reach = (a + b) * 0.5f;
+    if (d >= reach) return 0.0f;
+    if (d <= -reach) return 1.0f;
+    if (fabsf(d) <= (a - b) * 0.5f) return 0.5f - d / a;
+    const float tail = reach - fabsf(d);
+    const float area = tail * tail / (2 * a * b);
+    return d < 0 ? 1.0f - area : area;
+}
+
 }  // namespace mw

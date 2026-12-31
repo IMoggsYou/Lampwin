@@ -12,7 +12,9 @@
 #include <fstream>
 #include <filesystem>
 #include "common/strutil.h"
+#include "common/corner_region.h"
 #include "host/activation.h"
+#include "host/build_channel.h"
 #include "host/island/island_notes.h"
 #include "host/island/island_sources.h"
 #include "host/pending_lookup.h"
@@ -20,6 +22,7 @@
 #include "host/render/present_stats.h"
 #include "host/render/capture_alpha.h"
 #include "host/desktop/sun.h"
+#include "host/desktop/overview.h"
 #include "host/i18n.h"
 #include "host/render/genie_effect.h"
 #include "host/json.h"
@@ -628,6 +631,51 @@ void TestActivation() {
     CHECK(!model.CanReconcile(b, 2, 22));
 }
 
+void TestChannelHandoff() {
+    using namespace channel;
+    CHECK(Decide(false, false, false) == Start::Launch);
+    CHECK(Decide(false, false, true) == Start::Launch);
+    CHECK(Decide(true, false, false) == Start::Reuse);
+    CHECK(Decide(true, false, true) == Start::Ignore);
+    CHECK(Decide(false, true, true) == Start::Ignore);
+    CHECK(Decide(false, true, false) == Start::Switch);
+    CHECK(wcscmp(MACWIN_PEER_CLASS, MACWIN_HOST_WNDCLASS) != 0);
+    CHECK(wcscmp(MACWIN_PEER_QUIT, MACWIN_QUIT_MESSAGE) != 0);
+    CHECK((wcscmp(MACWIN_DESKTOP_OWNER, MACWIN_SINGLE_INSTANCE) != 0) == development);
+
+    // Private names, never the running desktop's mutexes or host windows.
+    const auto key = L"Local\\Lampwin_Test_" + std::to_wstring(GetCurrentProcessId());
+    const auto dev = key + L"_Dev";
+    for (int i = 0; i < 100; ++i) {
+        DesktopOwner owner, rival;
+        CHECK(owner.Take(key.c_str(), i % 2 ? dev.c_str() : nullptr));
+        CHECK(!rival.Take(key.c_str(), i % 2 ? nullptr : dev.c_str()));
+    }
+    DesktopOwner busy, collision, recovered;
+    CHECK(busy.Take(dev.c_str(), nullptr));
+    CHECK(!collision.Take(key.c_str(), dev.c_str()));
+    CHECK(recovered.Take(key.c_str(), nullptr));
+
+    // A message-only window has no pixels, focus or taskbar button.
+    HWND endpoint = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(endpoint && done);
+    if (endpoint && done) {
+        const DWORD pid = GetCurrentProcessId();
+        const UINT quit = WM_APP + 18;
+        MSG msg = {};
+        CHECK(RequestStop(endpoint, pid + 1, quit, done, false, 0) == 1);
+        CHECK(!PeekMessageW(&msg, endpoint, quit, quit, PM_REMOVE));
+        CHECK(RequestStop(endpoint, pid, quit, done, false, 0) == 2);
+        CHECK(PeekMessageW(&msg, endpoint, quit, quit, PM_REMOVE));
+        SetEvent(done);
+        CHECK(RequestStop(endpoint, pid, quit, done, false, 0) == 0);
+        CHECK(PeekMessageW(&msg, endpoint, quit, quit, PM_REMOVE));
+    }
+    if (done) CloseHandle(done);
+    if (endpoint) DestroyWindow(endpoint);
+}
+
 void TestMaintenance() {
     using namespace maintenance;
     CHECK(!SameProfile(L"", L"") && !SameProfile(L"admin", L""));
@@ -964,6 +1012,142 @@ void TestGenieCurves() {
 }
 
 // Sunrise and sunset against published times (minutes after 00:00 UTC, within 3 minutes).
+void TestCornerBands() {
+    for (bool known : {false, true}) {
+        for (int backdrop : {DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMSBT_TABBEDWINDOW})
+            CHECK(!mw::CanShapeFrame(known, true, false, false, false, backdrop));
+        CHECK(!mw::CanShapeFrame(known, true, false, true, true, DWMSBT_AUTO));
+        CHECK(mw::CanShapeFrame(known, true, false, false, true, DWMSBT_NONE));
+    }
+    CHECK(!mw::CanShapeFrame(false, true, true, false, false, DWMSBT_NONE));
+    CHECK(!mw::CanShapeFrame(false, false, false, false, false, DWMSBT_NONE));
+    CHECK(!mw::CanShapeFrame(false, true, false, false, false, DWMSBT_AUTO));
+    CHECK(mw::CanShapeFrame(true, true, false, false, true, DWMSBT_AUTO));
+    for (int angle = 0; angle <= 90; ++angle) {
+        const float x = cosf(angle * 0.017453293f), y = sinf(angle * 0.017453293f);
+        float previous = 1;
+        for (int i = -100; i <= 100; ++i) {
+            const float distance = i * 0.01f;
+            const float coverage = mw::EdgeCoverage(distance, x, y);
+            CHECK(coverage >= 0 && coverage <= previous);
+            CHECK(fabsf(coverage + mw::EdgeCoverage(-distance, y, x) - 1) < 1e-5f);
+            previous = coverage;
+        }
+    }
+    CHECK(mw::NativeCorner(0) == DWMWCP_DONOTROUND && mw::NativeCorner(4) == DWMWCP_ROUNDSMALL);
+    CHECK(mw::NativeCorner(8) == DWMWCP_ROUND && mw::NativeCorner(40) == DWMWCP_ROUND);
+
+    for (int dpi : {96, 120, 144, 168, 192, 288}) {
+        for (int radius : {0, 1, 4, 8, 15, 25, 40}) {
+            for (int smooth : {0, 25, 50, 75, 100}) {
+                for (const RECT& rect : {RECT{4, 5, 44, 45}, RECT{-37, -71, 66, -4}, RECT{10, 0, 801, 1024},
+                                         RECT{0, 9, 2560, 1449}, RECT{7, 11, 408, 8203}}) {
+                    const int w = rect.right - rect.left, h = rect.bottom - rect.top;
+                    const mw::CornerBands shape(w, h, MulDiv(radius, dpi, 96), smooth);
+                    std::vector<RECT> bands(shape.Capacity());
+                    int count = shape.Write(rect, bands.data());
+                    CHECK(count > 0 && count <= shape.Capacity());
+                    HRGN region = mw::MakeCornerRegion(rect, MulDiv(radius, dpi, 96), smooth);
+                    RECT bounds = {};
+                    CHECK(region && GetRgnBox(region, &bounds) != ERROR && EqualRect(&bounds, &rect));
+                    int next = rect.top;
+                    for (int i = 0; i < count; ++i) {
+                        const RECT& r = bands[i];
+                        const RECT& mirror = bands[count - i - 1];
+                        CHECK(r.top == next && r.bottom > r.top && r.left < r.right);
+                        CHECK(r.left - rect.left == rect.right - r.right && r.left == mirror.left);
+                        CHECK(PtInRegion(region, r.left, r.top) && PtInRegion(region, r.right - 1, r.bottom - 1));
+                        CHECK(!PtInRegion(region, r.left - 1, r.top) && !PtInRegion(region, r.right, r.bottom - 1));
+                        CHECK(r.top - rect.top == rect.bottom - mirror.bottom);
+                        next = r.bottom;
+                        // The first included and the last excluded pixel must
+                        // straddle the mathematical contour at both ends of a band.
+                        for (int y : {r.top - rect.top, r.bottom - rect.top - 1}) {
+                            const int row = y < h - 1 - y ? y : h - 1 - y;
+                            const double extent = shape.extent;
+                            if (!extent || row + 0.5 >= extent) { CHECK(r.left == rect.left); continue; }
+                            const double v = 1 - (row + 0.5) / extent;
+                            const double edge = extent * (1 - pow(1 - pow(v, shape.exponent), 1.0 / shape.exponent));
+                            CHECK(fabs(r.left - rect.left - edge) <= 0.5001);
+                        }
+                    }
+                    CHECK(next == rect.bottom);
+                    CHECK(DeleteObject(region));
+                }
+            }
+        }
+    }
+}
+
+void TestModernLamp() {
+    GenieParams g = {};
+    g.style = kGenieModern;
+    g.win = {100, 200, 800, 600};
+    g.icon = {1100, 1000, 32, 0};
+
+    // The WPF preview checks the same three points, away from mesh seams.
+    const float samples[][3] = {{0.25f, 618.23020f, 673.24204f}, {0.5f, 919.61066f, 784.29652f},
+                                {0.75f, 1058.77747f, 912.24306f}};
+    for (const auto& sample : samples) {
+        float x, y;
+        GenieVertex(g, 0.3f, 0.65f, GenieProgress(g, false, sample[0]), &x, &y);
+        CHECK(fabsf(x - sample[1]) < 0.002f && fabsf(y - sample[2]) < 0.002f);
+    }
+
+    // A speed discontinuity at the old 30% hand-off would produce a
+    // large second difference even a millisecond apart.
+    for (float p : {0.25f, 0.30f, 0.39f, 0.50f, 0.75f}) {
+        float x0, x1, x2, y0, y1, y2;
+        GenieVertex(g, 0, 1, p - 0.001f, &x0, &y0);
+        GenieVertex(g, 0, 1, p, &x1, &y1);
+        GenieVertex(g, 0, 1, p + 0.001f, &x2, &y2);
+        CHECK(fabsf(x2 - 2 * x1 + x0) < 0.03f && fabsf(y2 - 2 * y1 + y0) < 0.03f);
+    }
+
+    // Above, below, left, right, overlapping and flush with an edge. In dock
+    // coordinates the sheet must stay upright even on a different monitor.
+    const Geometry docks[] = {{1100, 1000, 32, 0}, {-1400, -180, 48, 0}, {-150, 100, 32, 1},
+                              {2600, -420, 40, 1}, {620, 480, 36, 0}, {100, 350, 28, 1}};
+    for (const Geometry& dock : docks) {
+        g.icon = dock;
+        const bool side = dock.height > 0;
+        const float target = side ? dock.x : dock.y;
+        const float center = side ? dock.y : dock.x;
+        const bool before = target < 500;
+        float previousFade = 1;
+        for (int step = 0; step <= 128; ++step) {
+            const float p = step / 128.0f;
+            const float t = GenieProgress(g, false, p);
+            CHECK(t == GenieProgress(g, true, 1 - p));
+            const float fade = GenieFade(g, t);
+            CHECK(fade <= previousFade && fade >= 0);
+            previousFade = fade;
+            float lastRow = 0, lastSpan = 0;
+            for (int row = 0; row <= 32; ++row) {
+                const float v = row / 32.0f;
+                float lo, hi, a, b;
+                if (side) {
+                    GenieVertex(g, v, 0, t, &a, &lo);
+                    GenieVertex(g, v, 1, t, &b, &hi);
+                } else {
+                    GenieVertex(g, 0, v, t, &lo, &a);
+                    GenieVertex(g, 1, v, t, &hi, &b);
+                }
+                CHECK(hi > lo && a == b);
+                if (row && step < 128) CHECK(a > lastRow);
+                // The edge nearest the icon always contracts at least as far.
+                if (row) CHECK(before ? hi - lo >= lastSpan - 0.002f : hi - lo <= lastSpan + 0.002f);
+                lastRow = a;
+                lastSpan = hi - lo;
+                if (step == 0) CHECK(a == (side ? 100 + v * 800 : 200 + v * 600));
+                if (step == 128) CHECK(a == target && lo == center - dock.width / 2 && hi == center + dock.width / 2);
+            }
+            if (step <= 96) CHECK(!GenieFrameDegenerate(g, t));
+        }
+        CHECK(GenieFrameDegenerate(g, 1));
+    }
+}
+
 void TestSun() {
     auto within = [](double got, double want) { return fabs(got - want) <= 3; };
     double rise = 0, set = 0;
@@ -1022,6 +1206,7 @@ int wmain(int argc, wchar_t** argv) {
     TestPendingLookup();
     TestNotes();
     TestActivation();
+    TestChannelHandoff();
     TestMaintenance();
     TestWindowWorker();
     TestWidgetGrid();
@@ -1032,7 +1217,16 @@ int wmain(int argc, wchar_t** argv) {
     TestLocation();
     TestCaptureAlpha();
     TestGenieCurves();
+    TestCornerBands();
+    TestModernLamp();
     TestSun();
+    CHECK(Overview::TabTarget(0, -1, false) == -1);
+    CHECK(Overview::TabTarget(1, -1, true) == 0);
+    CHECK(Overview::TabTarget(5, -1, false) == 0);
+    CHECK(Overview::TabTarget(5, -1, true) == 4);
+    CHECK(Overview::TabTarget(5, 0, true) == 4);
+    CHECK(Overview::TabTarget(5, 4, false) == 0);
+    CHECK(Overview::TabTarget(5, 2, true) == 1);
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

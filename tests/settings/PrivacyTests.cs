@@ -24,6 +24,7 @@ internal static class Program
         Directory.CreateDirectory(_temp);
         try
         {
+            Run(nameof(SearchContract), () => SearchContract(repo));
             Run(nameof(CatalogIsSound), CatalogIsSound);
             Run(nameof(CatalogNeverTouchesSecurity), CatalogNeverTouchesSecurity);
             Run(nameof(EveryTweakHasTexts), () => EveryTweakHasTexts(repo));
@@ -48,12 +49,14 @@ internal static class Program
             Run(nameof(ServiceStopsAndStarts), ServiceStopsAndStarts);
             Run(nameof(TaskXmlIsRead), TaskXmlIsRead);
             Run(nameof(StartupTasks), StartupTasks);
+            Run(nameof(BuildChannels), BuildChannels);
             Run(nameof(HelperArgumentsAreStrict), HelperArgumentsAreStrict);
             Run(nameof(AdminIsNeededWhereWindowsRequiresIt), AdminIsNeededWhereWindowsRequiresIt);
             Run(nameof(AppSwitchUninstallsAndOffersTheStore), AppSwitchUninstallsAndOffersTheStore);
             Run(nameof(MissingFeatureHidesOnlyUntouchedSwitches), MissingFeatureHidesOnlyUntouchedSwitches);
             AppIconTests.RunAll(Run, Check, _temp);
             SettingsTransferTests.RunAll(Run, Check);
+            Run(nameof(ModernLamp), ModernLamp);
             Run(nameof(ShardCoverage), ShardCoverage);
             Run(nameof(ShardFade), ShardFade);
             Run(nameof(SettingsDocumentProtectsOriginals), SettingsDocumentProtectsOriginals);
@@ -88,6 +91,54 @@ internal static class Program
         Check(StartupParser.Matches($"\"{exe}\"", exe) && !StartupParser.Matches(exe + ".old", exe), "Run path");
     }
 
+    private static void BuildChannels()
+    {
+#if MACWIN_DEV_NAMES
+        Check(BuildChannel.Host == "MacWinHost_Dev_v1" && BuildChannel.OtherHost == "MacWinHost_v1", "dev host");
+        Check(Native.ShowMessage == "MacWin_Dev_SettingsShow_v1", "dev IPC");
+        Check(BuildChannel.Editor == @"Local\MacWin_Dev_SettingsApp_v1", "dev editor");
+#else
+        Check(BuildChannel.Host == "MacWinHost_v1" && BuildChannel.OtherHost == "MacWinHost_Dev_v1", "release host");
+        Check(Native.ShowMessage == "MacWin_SettingsShow_v1", "release IPC");
+        Check(BuildChannel.Editor == @"Local\MacWin_SettingsApp_v1", "release editor");
+#endif
+        const string exe = @"C:\Program Files\MacWin\MacWin.exe";
+        Check(StartupParser.MatchesRun($"\"{exe}\" --background", exe), "new Run command");
+        Check(StartupParser.MatchesRun($"\"{exe}\"", exe), "existing Run command");
+        Check(!StartupParser.MatchesRun($"\"{exe}\" --background --quit", exe), "unexpected Run command");
+    }
+
+    private static void SearchContract(string repo)
+    {
+        Check(string.Join(",", SettingsSearch.Pages) ==
+              "animations,corners,widgets,island,desktop,icons,general,exclusions,privacy,tweaks,about",
+              "SettingsShow_v1 ids");
+        Dictionary<string, string> Read(string locale) => JsonSerializer.Deserialize<Dictionary<string, string>>(
+            File.ReadAllText(Path.Combine(repo, "i18n", locale + ".json")))!;
+        var en = Read("en");
+        var before = SettingsDocument.Parse("""{"genie":{"style":"scale"},"language":"pl"}""");
+        var after = SettingsTransfer.Import(before,
+            """{"lampwinSettings":1,"genie":{"style":"scale","cornerRadius":10,"excludedPrograms":["x"]},"language":"en"}""");
+        Check(after is not null && SettingsTransfer.ChangedPages(before, after)
+              .SequenceEqual(["corners", "general", "exclusions"]), "import preview");
+        Check(SettingsTransfer.ChangedPages(before, before).Length == 0, "unchanged import");
+        foreach (string language in new[] { "en", "pl", "zh-Hans", "hi", "es", "fr", "ar", "bn", "ru", "pt-BR", "ja" })
+        {
+            var local = Read(language);
+            var index = new SettingsSearch(en.Keys, k => local.GetValueOrDefault(k, k), k => en.GetValueOrDefault(k, k));
+            foreach (string id in SettingsSearch.Pages)
+                Check(index.Find(local["settings.nav." + id]).Any(h => h.Page == id), $"missing {language} {id}");
+            Check(index.Find("settings.nav.").Length == 0 && index.Find("   ").Length == 0, "internal ids leaked");
+            Check(index.Find(en["settings.nav.corners"]).Any(h => h.Page == "corners"), "English fallback");
+            if (language != "pl") continue;
+            var seconds = index.Find("  SEKUNDY ");
+            Check(seconds.Any(h => h.Page == "widgets") && seconds.Any(h => h.Page == "tweaks"), "seconds disambiguation");
+            Check(index.Find("zestaw ikon").Any(h => h.Key == "settings.icons.sets.title"), "icon sets");
+            Check(index.Find("wykluczenia").Any(h => h.Page == "exclusions"), "Polish menu");
+            Check(index.Find("ogolne").Any(h => h.Page == "general"), "accent folding");
+        }
+    }
+
     private static void ShardFade()
     {
         Span<(double X, double Y)> pos = stackalloc (double, double)[3];
@@ -113,6 +164,24 @@ internal static class Program
             }
             Check(max - min > 0.01, "individual shard fade");
         }
+    }
+
+    private static void ModernLamp()
+    {
+        var win = new GenieMath.Rect(100, 200, 800, 600);
+        var icon = new GenieMath.Rect(1100, 1000, 32, 0);
+        // Golden positions shared with TestModernLamp in unit_tests.cpp.
+        foreach (var (time, expectedX, expectedY) in new[] {
+            (0.25, 618.23020, 673.24204), (0.5, 919.61066, 784.29652), (0.75, 1058.77747, 912.24306) })
+        {
+            double t = GenieMath.Ease(GenieMath.Modern, time);
+            var (x, y) = GenieMath.Vertex(GenieMath.Modern, 0.3, 0.65, t, win, icon);
+            Check(Math.Abs(x - expectedX) < 0.00001 && Math.Abs(y - expectedY) < 0.00001,
+                $"Modern preview diverged from the host at {time}");
+        }
+        Check(GenieMath.Fade(GenieMath.Modern, 0.8) == 1 && GenieMath.Fade(GenieMath.Modern, 0.985) == 0,
+            "The preview should fade only as the sheet enters the icon");
+        Check(GenieMath.ZoomEase(false, 0.25) == 0.103515625, "Zoom still needs its own closing ease");
     }
 
     private static void ShardCoverage()

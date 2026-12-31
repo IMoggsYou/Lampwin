@@ -7,26 +7,34 @@
              xmlns:c="clr-namespace:MacWin.Settings.Controls"
              xmlns:l="clr-namespace:MacWin.Settings">
     <StackPanel>
-        <TextBlock Style="{StaticResource Text.GroupHeader}" Text="{l:Tr settings.exclusions.noAnimation.header}"/>
-        <Border Style="{StaticResource Group}">
+        <TextBlock Text="{l:Tr settings.exclusions.intro}" Style="{StaticResource Text.Secondary}" Margin="0,0,0,16"/>
+        <Border Style="{StaticResource Group}" Margin="0,0,0,16">
             <StackPanel>
-                <TextBlock Style="{StaticResource Text.Secondary}" Margin="14,12,14,6"
+                <WrapPanel Margin="16,15,16,0">
+                    <TextBlock Text="{l:Tr settings.exclusions.noAnimation.header}" FontWeight="SemiBold" FontSize="16"
+                               TextWrapping="Wrap" Margin="0,0,14,0"/>
+                    <TextBlock Text="{l:Tr settings.exclusions.now}" FontWeight="SemiBold" FontSize="12"
+                               Foreground="{DynamicResource Brush.Accent}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </WrapPanel>
+                <TextBlock Style="{StaticResource Text.Secondary}" Margin="16,5,16,6"
                            Text="{l:Tr settings.exclusions.noAnimation.description}"/>
-                <c:ProgramList Items="{Binding Excluded}"/>
+                <c:ProgramList Items="{Binding Excluded}" AutomationProperties.Name="{l:Tr settings.exclusions.noAnimation.header}"/>
             </StackPanel>
         </Border>
-
-        <TextBlock Style="{StaticResource Text.GroupHeader}" Text="{l:Tr settings.exclusions.noInject.header}"/>
-        <Border Style="{StaticResource Group}">
+        <Border Style="{StaticResource Group}" Margin="0,0,0,16">
             <StackPanel>
-                <TextBlock Style="{StaticResource Text.Secondary}" Margin="14,12,14,6"
+                <WrapPanel Margin="16,15,16,0">
+                    <TextBlock Text="{l:Tr settings.exclusions.noInject.header}" FontWeight="SemiBold" FontSize="16"
+                               TextWrapping="Wrap" Margin="0,0,14,0"/>
+                    <TextBlock Text="{l:Tr settings.exclusions.reopen}" FontWeight="SemiBold" FontSize="12"
+                               Foreground="{DynamicResource Brush.Accent}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </WrapPanel>
+                <TextBlock Style="{StaticResource Text.Secondary}" Margin="16,5,16,6"
                            Text="{l:Tr settings.exclusions.noInject.description}"/>
-                <c:ProgramList Items="{Binding NoInject}"/>
-                <!-- Puts back the games MacWin protects by default (kept: everything else) -->
-                <Button x:Name="RestoreDefaults" Style="{StaticResource MacButton}" HorizontalAlignment="Right"
-                        Margin="14,-4,14,14" Padding="12,3" Content="{l:Tr settings.exclusions.noInject.restore}"
-                        Click="RestoreDefaults_Click"/>
+                <c:ProgramList Items="{Binding NoInject}" AutomationProperties.Name="{l:Tr settings.exclusions.noInject.header}"/>
             </StackPanel>
         </Border>
+        <Button x:Name="RestoreDefaults" Style="{StaticResource MacButton}" HorizontalAlignment="Right"
+                MinHeight="32" Content="{l:Tr settings.exclusions.noInject.restore}" Click="RestoreDefaults_Click"/>
     </StackPanel>
 </UserControl>

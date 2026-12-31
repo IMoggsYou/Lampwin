@@ -18,6 +18,7 @@
     <!-- WPF projects leave System.IO out of the implicit usings -->
     <Using Include="System.IO" />
     <Compile Include="..\..\settings-app\Controls\SegmentedControl.cs" Link="App\SegmentedControl.cs" />
+    <Compile Include="..\..\settings-app\Services\SettingsSearch.cs" Link="App\SettingsSearch.cs" />
     <Compile Include="..\..\settings-app\Services\Loc.cs" Link="App\Loc.cs" />
     <Compile Include="..\..\settings-app\Services\Motion.cs" Link="App\Motion.cs" />
     <Compile Include="..\..\settings-app\Services\StartupEntry.cs" Link="App\StartupEntry.cs" />
@@ -25,10 +26,12 @@
     <Compile Include="..\..\settings-app\Services\PrivacyEngine.cs" Link="App\PrivacyEngine.cs" />
     <Compile Include="..\..\settings-app\Services\PrivacyCatalog.cs" Link="App\PrivacyCatalog.cs" />
     <Compile Include="..\..\settings-app\Services\TweaksCatalog.cs" Link="App\TweaksCatalog.cs" />
+    <Compile Include="..\..\settings-app\Services\IconSetPlan.cs" Link="App\IconSetPlan.cs" />
     <Compile Include="..\..\settings-app\Services\IconImport.cs" Link="App\IconImport.cs" />
     <Compile Include="..\..\settings-app\Services\IconNames.cs" Link="App\IconNames.cs" />
     <Compile Include="..\..\settings-app\Services\AppIconStore.cs" Link="App\AppIconStore.cs" />
     <Compile Include="..\..\settings-app\Services\ShellLink.cs" Link="App\ShellLink.cs" />
+    <Compile Include="..\..\settings-app\Services\BuildChannel.cs" Link="App\BuildChannel.cs" />
     <Compile Include="..\..\settings-app\Services\Native.cs" Link="App\Native.cs" />
     <Compile Include="..\..\settings-app\Services\SettingsTransfer.cs" Link="App\SettingsTransfer.cs" />
     <Compile Include="..\..\settings-app\Services\SettingsDocument.cs" Link="App\SettingsDocument.cs" />

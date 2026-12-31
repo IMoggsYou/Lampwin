@@ -4,7 +4,6 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using MacWin.Settings.Controls;
 
 namespace MacWin.Settings.Pages;
@@ -51,20 +50,12 @@ public partial class CornersPage : UserControl
     {
         double w = PreviewBackdrop.ActualWidth, h = PreviewBackdrop.ActualHeight;
         if (w <= 0 || h <= 0 || _model is null) return;
-        const double ww = 300, wh = 140, title = 30;
-        double x = Math.Round((w - ww) / 2), y = Math.Round((h - wh) / 2);
-        var shape = Squircle.Create(ww, wh, _model.CornerRadius, _model.CornerSmoothing / 100);
-        var placed = shape.Clone();
-        placed.Transform = new TranslateTransform(x, y);
-        placed.Freeze();
-        PreviewShadow.Data = placed;
-        PreviewWindow.Data = placed;
-        PreviewWindow.StrokeThickness = _model.WindowBorders ? 1 : 0;
-        var bar = new CombinedGeometry(GeometryCombineMode.Intersect, shape, new RectangleGeometry(new Rect(0, 0, ww, title)))
-        {
-            Transform = new TranslateTransform(x, y),
-        };
-        bar.Freeze();
-        PreviewTitle.Data = bar;
+        Reference.Clip = ReferenceLine.Data = Squircle.Create(w, h, 8, 0);
+        PreviewWindow.Clip = PreviewLine.Data = Squircle.Create(w, h, _model.CornerRadius, _model.CornerSmoothing / 100);
+        PreviewLine.StrokeThickness = _model.WindowBorders ? 1 : 0;
+        // The comparison runs left to right. End the Arabic unit before the percentage.
+        string separator = Loc.IsRightToLeft ? "\u200e  ·  " : "  ·  ";
+        Profile.Text = Project.Name + "  ·  " + Loc.F("settings.unit.px", _model.CornerRadius) +
+                       separator + _model.CornerSmoothing + "%";
     }
 }

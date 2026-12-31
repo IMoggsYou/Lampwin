@@ -15,7 +15,7 @@
         <!-- A gallery tile: the widget lifts a little and a "+" appears under the pointer -->
         <Style x:Key="GalleryTile" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}"/>
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -39,7 +39,7 @@
                                     </Canvas>
                                 </Grid>
                                 <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" HorizontalAlignment="Center" Margin="0,9,0,0"
-                                           FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="88"/>
+                                           FontSize="12" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="92"/>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -47,11 +47,11 @@
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleX" To="1.05"
+                                            <l:ControlTransition Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleX" To="1.05"
                                                              Duration="0:0:0.18" EasingFunction="{StaticResource EaseOut}"/>
-                                            <DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleY" To="1.05"
+                                            <l:ControlTransition Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleY" To="1.05"
                                                              Duration="0:0:0.18" EasingFunction="{StaticResource EaseOut}"/>
-                                            <DoubleAnimation Storyboard.TargetName="Plus" Storyboard.TargetProperty="Opacity" To="1"
+                                            <l:ControlTransition Storyboard.TargetName="Plus" Storyboard.TargetProperty="Opacity" To="1"
                                                              Duration="0:0:0.15"/>
                                         </Storyboard>
                                     </BeginStoryboard>
@@ -59,11 +59,11 @@
                                 <Trigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleX" To="1"
+                                            <l:ControlTransition Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleX" To="1"
                                                              Duration="0:0:0.22" EasingFunction="{StaticResource EaseOut}"/>
-                                            <DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleY" To="1"
+                                            <l:ControlTransition Storyboard.TargetName="Lift" Storyboard.TargetProperty="ScaleY" To="1"
                                                              Duration="0:0:0.22" EasingFunction="{StaticResource EaseOut}"/>
-                                            <DoubleAnimation Storyboard.TargetName="Plus" Storyboard.TargetProperty="Opacity" To="0"
+                                            <l:ControlTransition Storyboard.TargetName="Plus" Storyboard.TargetProperty="Opacity" To="0"
                                                              Duration="0:0:0.2"/>
                                         </Storyboard>
                                     </BeginStoryboard>
@@ -85,14 +85,14 @@
         <Border Style="{StaticResource Group}" Padding="8,16,8,10">
             <ItemsControl x:Name="Gallery" Focusable="False" HorizontalAlignment="Center">
                 <ItemsControl.ItemsPanel>
-                    <!-- Two even rows of four -->
+                    <!-- Adapt the number of columns to the available space. -->
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="4"/>
+                        <WrapPanel HorizontalAlignment="Center"/>
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Button Style="{StaticResource GalleryTile}" Width="90" Tag="{Binding Name}"
+                        <Button Style="{StaticResource GalleryTile}" Width="104" Tag="{Binding Name}" AutomationProperties.Name="{Binding Name}"
                                 Click="Add_Click" CommandParameter="{Binding Kind}">
                             <c:WidgetPreview Kind="{Binding Kind}" FlowDirection="LeftToRight">
                                 <c:WidgetPreview.Effect>
@@ -106,40 +106,42 @@
         </Border>
 
         <!-- The widgets on the desktop -->
-        <TextBlock Style="{StaticResource Text.GroupHeader}" Text="{l:Tr settings.widgets.desktop.header}"/>
+        <DockPanel>
+            <Button x:Name="UndoRemove" DockPanel.Dock="Right" Style="{StaticResource MacButton}" Visibility="Collapsed"
+                    Margin="0,6,0,6" Click="Undo_Click"/>
+            <TextBlock Style="{StaticResource Text.GroupHeader}" Text="{l:Tr settings.widgets.desktop.header}"/>
+        </DockPanel>
         <Border Style="{StaticResource Group}">
             <Grid>
                 <TextBlock Margin="14,14" TextWrapping="Wrap" Foreground="{DynamicResource Brush.TextSecondary}"
                            Text="{l:Tr settings.widgets.desktop.empty}"
                            Visibility="{Binding HasWidgets, Converter={StaticResource Hidden}}"/>
-                <ItemsControl ItemsSource="{Binding Widgets}" Focusable="False">
+                <ItemsControl x:Name="OnDesktop" ItemsSource="{Binding Widgets}" Focusable="False">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <StackPanel>
                                 <Rectangle Style="{StaticResource RowSeparator}"
                                            Visibility="{Binding RelativeSource={RelativeSource PreviousData}, Converter={StaticResource NotFirst}}"/>
-                                <Grid Margin="14,9,10,9">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <c:WidgetPreview Kind="{Binding Kind}" Look="{Binding Theme}" Width="30" Height="30"
-                                                     FlowDirection="LeftToRight"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="11,0,8,0" VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis"/>
-                                    <ComboBox Grid.Column="2" Style="{StaticResource MacComboBox}" MinWidth="120" Margin="0,0,8,0"
-                                              ItemsSource="{Binding Source={x:Static l:WidgetEntry.Themes}}"
-                                              DisplayMemberPath="Name" SelectedValuePath="Value" SelectedValue="{Binding Theme}"
-                                              Visibility="{Binding HasTheme, Converter={StaticResource Visible}}"/>
-                                    <ComboBox Grid.Column="3" Style="{StaticResource MacComboBox}" MinWidth="110"
-                                              ItemsSource="{Binding Sizes}" DisplayMemberPath="Name" SelectedValuePath="Value"
-                                              SelectedValue="{Binding Size}"/>
-                                    <Button Grid.Column="4" Style="{StaticResource ListToolButton}" Content="−" Margin="6,0,0,0"
-                                            ToolTip="{l:Tr settings.widgets.remove.tooltip}" Click="Remove_Click"/>
-                                </Grid>
+                                <DockPanel Margin="14,9,12,9">
+                                    <c:WidgetPreview Kind="{Binding Kind}" Look="{Binding Theme}" Width="32" Height="32"
+                                                     Margin="0,0,10,0" FlowDirection="LeftToRight"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="{Binding Title}" Margin="0,6,16,6"
+                                                   FontWeight="SemiBold" MinWidth="84" TextWrapping="Wrap"/>
+                                        <ComboBox Style="{StaticResource MacComboBox}" MinWidth="120" Margin="0,2,8,2"
+                                                  ItemsSource="{Binding Source={x:Static l:WidgetEntry.Themes}}"
+                                                  AutomationProperties.Name="{Binding Title}"
+                                                  DisplayMemberPath="Name" SelectedValuePath="Value" SelectedValue="{Binding Theme}"
+                                                  Visibility="{Binding HasTheme, Converter={StaticResource Visible}}"/>
+                                        <ComboBox Style="{StaticResource MacComboBox}" MinWidth="96" Margin="0,2,8,2"
+                                                  AutomationProperties.Name="{Binding Title}"
+                                                  ItemsSource="{Binding Sizes}" DisplayMemberPath="Name" SelectedValuePath="Value"
+                                                  SelectedValue="{Binding Size}"/>
+                                        <Button Style="{StaticResource MacButton}" Content="{l:Tr settings.list.remove}" Margin="0,2"
+                                                AutomationProperties.HelpText="{Binding Title}"
+                                                ToolTip="{l:Tr settings.widgets.remove.tooltip}" Click="Remove_Click"/>
+                                    </WrapPanel>
+                                </DockPanel>
                                 <TextBox Style="{StaticResource MacTextArea}" Height="92" Margin="55,0,14,12"
                                          Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
                                          Tag="{l:Tr settings.widgets.notes.placeholder}"
@@ -227,7 +229,7 @@
                                 Content="{l:Tr settings.widgets.place.search}" Click="Search_Click"/>
                     </StackPanel>
                 </c:SettingRow>
-                <TextBlock x:Name="SearchStatus" Style="{StaticResource Text.Secondary}" Margin="14,-4,14,10" Visibility="Collapsed"/>
+                <TextBlock x:Name="SearchStatus" AutomationProperties.LiveSetting="Polite" Style="{StaticResource Text.Secondary}" Margin="14,-4,14,10" Visibility="Collapsed"/>
                 <ListBox x:Name="Results" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}"
                          Margin="10,-6,10,10" MaxHeight="190" Visibility="Collapsed" SelectionChanged="Results_SelectionChanged">
                     <ListBox.ItemTemplate>

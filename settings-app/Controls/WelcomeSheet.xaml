@@ -12,18 +12,36 @@
         <!-- One look to pick: a card that lights up when chosen (Tag = its preset). -->
         <Style x:Key="Choice" TargetType="RadioButton">
             <Setter Property="GroupName" Value="Preset"/>
+            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
             <Setter Property="Focusable" Value="True"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Card" CornerRadius="10" Padding="12,10" Margin="0,0,0,8" Cursor="Hand"
                                 Background="{DynamicResource Brush.Group}" BorderThickness="2"
                                 BorderBrush="{DynamicResource Brush.GroupBorder}">
-                            <ContentPresenter/>
+                            <DockPanel>
+                                <Grid Width="18" Height="18" Margin="0,1,12,0" VerticalAlignment="Top">
+                                    <Ellipse StrokeThickness="1.5" Stroke="{DynamicResource Brush.TextSecondary}"/>
+                                    <Ellipse x:Name="Dot" Fill="{DynamicResource Brush.AccentFill}" Visibility="Collapsed"/>
+                                    <Path x:Name="Mark" Data="M4.6,9 L8,12.4 L13.6,5.9" StrokeThickness="1.8"
+                                          Stroke="{DynamicResource Brush.OnAccent}" StrokeStartLineCap="Round"
+                                          StrokeLineJoin="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/>
+                                </Grid>
+                                <ContentPresenter/>
+                            </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Brush.FieldBorder}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Card" Property="Opacity" Value=".85"/>
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
                                 <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
@@ -38,7 +56,7 @@
 
     <Grid>
         <Rectangle x:Name="Dim" Fill="Black" Opacity="0"/>
-        <Grid x:Name="Sheet" Width="452" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,58,0,0"
+        <Grid x:Name="Sheet" Width="476" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,22"
               RenderTransformOrigin="0.5,0">
             <Grid.RenderTransform>
                 <TransformGroup>
@@ -53,50 +71,70 @@
             </Border>
             <Border CornerRadius="13" Background="{DynamicResource Brush.WindowBg}"
                     BorderBrush="{DynamicResource Brush.GroupBorder}" BorderThickness="1">
-                <StackPanel Margin="22,20,22,18">
-                    <DockPanel>
-                        <c:AppIcon Width="58" Height="58" VerticalAlignment="Top" Margin="0,0,14,0"/>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock FontFamily="{DynamicResource Font.Display}" FontSize="16" FontWeight="SemiBold"
-                                       TextWrapping="Wrap" Text="{l:Tr settings.welcome.title}"/>
-                            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" Margin="0,3,0,0"
-                                       TextWrapping="Wrap" Text="{l:Tr settings.welcome.subtitle}"/>
+                <Grid Margin="22,20,22,18">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <ScrollViewer x:Name="Body" Style="{StaticResource MacScrollViewer}"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <DockPanel>
+                                <c:AppIcon Width="58" Height="58" VerticalAlignment="Top" Margin="0,0,14,0"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock FontFamily="{DynamicResource Font.Display}" FontSize="16" FontWeight="SemiBold"
+                                               TextWrapping="Wrap" Text="{l:Tr settings.welcome.title}"/>
+                                    <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" Margin="0,3,0,0"
+                                               TextWrapping="Wrap" Text="{l:Tr settings.welcome.subtitle}"/>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <StackPanel Margin="0,16,0,0">
+                                <RadioButton x:Name="MacChoice" AutomationProperties.Name="{l:Tr settings.welcome.mac.title}" Style="{StaticResource Choice}" IsChecked="True">
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold" Text="{l:Tr settings.welcome.mac.title}"/>
+                                        <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" Text="{l:Tr settings.welcome.mac.description}"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="CalmChoice" AutomationProperties.Name="{l:Tr settings.welcome.calm.title}" Style="{StaticResource Choice}">
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold" Text="{l:Tr settings.welcome.calm.title}"/>
+                                        <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" Text="{l:Tr settings.welcome.calm.description}"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="KeepChoice" AutomationProperties.Name="{l:Tr settings.welcome.keep.title}" Style="{StaticResource Choice}">
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold" Text="{l:Tr settings.welcome.keep.title}"/>
+                                        <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" Text="{l:Tr settings.welcome.keep.description}"/>
+                                    </StackPanel>
+                                </RadioButton>
+                            </StackPanel>
+
+                            <CheckBox x:Name="AddWidgets" Margin="2,6,0,0" IsChecked="True">
+                                <CheckBox.Style>
+                                    <Style TargetType="CheckBox" BasedOn="{StaticResource MacCheckBox}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasWidgets}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </CheckBox.Style>
+                                <TextBlock Text="{l:Tr settings.welcome.widgets}" TextWrapping="Wrap"/>
+                            </CheckBox>
                         </StackPanel>
-                    </DockPanel>
+                    </ScrollViewer>
 
-                    <StackPanel Margin="0,16,0,0">
-                        <RadioButton x:Name="MacChoice" Style="{StaticResource Choice}" IsChecked="True">
-                            <StackPanel>
-                                <TextBlock FontWeight="SemiBold" Text="{l:Tr settings.welcome.mac.title}"/>
-                                <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" TextWrapping="Wrap"
-                                           Margin="0,2,0,0" Text="{l:Tr settings.welcome.mac.description}"/>
-                            </StackPanel>
-                        </RadioButton>
-                        <RadioButton x:Name="CalmChoice" Style="{StaticResource Choice}">
-                            <StackPanel>
-                                <TextBlock FontWeight="SemiBold" Text="{l:Tr settings.welcome.calm.title}"/>
-                                <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" TextWrapping="Wrap"
-                                           Margin="0,2,0,0" Text="{l:Tr settings.welcome.calm.description}"/>
-                            </StackPanel>
-                        </RadioButton>
-                        <RadioButton x:Name="KeepChoice" Style="{StaticResource Choice}">
-                            <StackPanel>
-                                <TextBlock FontWeight="SemiBold" Text="{l:Tr settings.welcome.keep.title}"/>
-                                <TextBlock Style="{StaticResource Text.Secondary}" FontSize="12" TextWrapping="Wrap"
-                                           Margin="0,2,0,0" Text="{l:Tr settings.welcome.keep.description}"/>
-                            </StackPanel>
-                        </RadioButton>
-                    </StackPanel>
-
-                    <CheckBox x:Name="AddWidgets" Style="{StaticResource MacCheckBox}" Margin="2,6,0,0" IsChecked="True">
-                        <TextBlock Text="{l:Tr settings.welcome.widgets}" TextWrapping="Wrap"/>
-                    </CheckBox>
-
-                    <StackPanel Margin="0,18,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button x:Name="StartButton" Style="{StaticResource MacPrimaryButton}"
+                    <StackPanel Grid.Row="1" Margin="0,16,0,0">
+                        <TextBlock x:Name="SaveError" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,10"
+                                   AutomationProperties.LiveSetting="Assertive" Text="{l:Tr settings.welcome.failed}"/>
+                        <Button x:Name="StartButton" Style="{StaticResource MacPrimaryButton}" HorizontalAlignment="Right"
                                 Content="{l:Tr settings.welcome.start}" Click="Start_Click"/>
                     </StackPanel>
-                </StackPanel>
+                </Grid>
             </Border>
         </Grid>
     </Grid>

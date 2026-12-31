@@ -6,9 +6,8 @@
 namespace MacWin.Settings;
 
 /// <summary>
-/// The same curves the MacWin renderer runs on the GPU (src/host/render/genie_effect.cpp),
-/// used by the live preview. Modern = Potassiumuncher's lamp curve, classic = the original
-/// funnel of the "MacOS Minimize Animation" mod, scale = MacWin's scale effect.
+/// Live preview of the GPU transforms in genie.hlsl. Keep Lamp in sync with
+/// LampFrame::At in genie_effect.cpp and the modern vertex shader.
 /// </summary>
 internal static class GenieMath
 {
@@ -21,14 +20,16 @@ internal static class GenieMath
     public static double Ease(int style, double raw)
     {
         raw = Math.Clamp(raw, 0, 1);
-        return style == Classic ? raw : raw * raw * raw * (raw * (raw * 6 - 15) + 10);
+        return style is Modern or Classic ? raw : SmootherStep(raw);
     }
+
+    private static double SmootherStep(double x) => x * x * x * (x * (x * 6 - 15) + 10);
 
     public static double Fade(int style, double t) => style switch
     {
         Classic => 1 - Smoothstep(0.8, 1, t),
         Scale => 1 - Smoothstep(0.6, 1, t),
-        _ => 1 - Smoothstep(0.92, 1, t),
+        _ => 1 - Smoothstep(0.81, 0.985, t),
     };
 
     /// <summary>Scale: the rect a w-sized window ends in, its shape fitted into an icon of
@@ -40,7 +41,7 @@ internal static class GenieMath
         return new Rect(cx - ew / 2, cy - eh / 2, ew, eh);
     }
 
-    /// <summary>Modern: icon = taskbar icon rect. Classic: icon.X = dock x, icon.Y = dock y,
+    /// <summary>Modern: dock centre, width and side flag. Classic: icon.X = dock x, icon.Y = dock y,
     /// icon.W = neck width. Scale: icon = the rect the window ends in (<see cref="ScaleEnd"/>).</summary>
     public static (double X, double Y) Vertex(int style, double tx, double ty, double p, Rect w, Rect i) => style switch
     {
@@ -68,22 +69,23 @@ internal static class GenieMath
 
     private static (double, double) Lamp(double tx, double ty, double p, Rect w, Rect i)
     {
-        const double split = 0.3;
-        double k = p <= split ? p / split : 1;
-        double j = p > split ? (p - split) / (1 - split) : 0;
-
-        double expandHeight = i.Y - w.Y - w.H;
-        double fullHeight = (i.Y - w.Y) - expandHeight * (1 - k);
-        double height = fullHeight - j * fullHeight;
-        double safeFull = Math.Abs(fullHeight) < 0.001 ? 0.001 : fullHeight;
-
-        double y = ty * height;
-        double x = tx * i.W + tx * (w.W - i.W) * (1 - j) * (1 - ty) + tx * (w.W - i.W) * (1 - k) * ty;
-        double offsetX = (i.X - w.X) * (y / (fullHeight + 0.1)) * k + (i.X - w.X) * j;
-        double offsetY = i.Y - w.Y - height - expandHeight * (1 - k);
-        double effectX = Math.Sin((height - y) / safeFull * 2 * Math.PI + Math.PI) *
-                         (w.X + w.W * tx - (i.X + i.W * tx)) / 7 * k;
-        return (w.X + x + offsetX + effectX, w.Y + y + offsetY);
+        bool side = i.H > 0.5;
+        double u = side ? ty : tx, v = side ? tx : ty;
+        double start = side ? w.X : w.Y, extent = side ? w.W : w.H;
+        double target = side ? i.X : i.Y;
+        double gap = target - Math.Clamp(target, start, start + extent);
+        double tail = Smoothstep(0, 1, p * (0.35 + 0.65 * p));
+        double remaining = 1 - p;
+        double lead = 1 - Smoothstep(0, 1, remaining * remaining * (1 - 0.65 * p)) - tail;
+        double row = Math.Clamp(target < start + extent / 2 ? 1 - v : v, 0, 1);
+        double q = row + 1.2 * (p - 0.5) * row * (1 - row);
+        double mix = tail + lead * SmootherStep(q);
+        double cross = side ? w.Y + u * w.H : w.X + u * w.W;
+        double along = start + v * extent;
+        double mouth = (side ? i.Y : i.X) + (u - 0.5) * i.W;
+        double x = cross + (mouth - cross) * mix;
+        double y = along + (target - along) * tail + row * gap * lead;
+        return side ? (y, x) : (x, y);
     }
 
     private static (double, double) ClassicVertex(double tx, double ty, double tt, Rect w, Rect d)
@@ -116,7 +118,7 @@ internal static class GenieMath
     public static double ZoomEase(bool opening, double raw)
     {
         raw = Math.Clamp(raw, 0, 1);
-        if (!opening) return Ease(Modern, raw);
+        if (!opening) return SmootherStep(raw);
         const double c = 0.75;
         double x = raw - 1;
         return 1 + (c + 1) * x * x * x + c * x * x;

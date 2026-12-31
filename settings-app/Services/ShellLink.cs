@@ -75,6 +75,8 @@ internal sealed partial class ShellLink : IDisposable
         }
     }
 
+    internal void SaveCopy(string destination) => ((IPersistFile)_link).Save(destination, false);
+
     public void Save() => ((IPersistFile)_link).Save(_path, true);
 
     public void Dispose() => Marshal.ReleaseComObject(_link);

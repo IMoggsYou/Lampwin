@@ -820,8 +820,7 @@ void Renderer::StepAnim(Anim* a, LARGE_INTEGER now) {
         float raw = (float)fmin(elapsed / (double)a->durationMs, 1.0);
         const float t = GenieProgress(a->params, a->rising, raw);
 
-        // A collapsed mesh is never presented: the ghost stays hidden until the
-        // first real frame (restore) or holds its last good frame (minimize).
+        // Never present a mesh that has collapsed into a single line.
         if (!GenieFrameDegenerate(a->params, t)) {
             if (!Draw(a, t)) {
                 a->phase = Anim::kRetire;
@@ -833,6 +832,11 @@ void Renderer::StepAnim(Anim* a, LARGE_INTEGER now) {
                 a->shown = true;
                 a->firstPending = true;
             }
+        } else if (a->shown && !a->rising && a->params.style == kGenieModern) {
+            // A missed tick can leave the last visible frame on screen through
+            // the entire transparent tail. Keep the slot for a possible reversal.
+            ShowWindow(a->slot->hwnd, SW_HIDE);
+            a->shown = false;
         }
         if (last) {
             for (GenieJob* w : a->waiters) {
@@ -872,23 +876,9 @@ bool Renderer::Draw(Anim* a, float t) {
     if (!ib) return false;
 
     GenieConstants c = {};
-    c.win[0] = g.win.x;
-    c.win[1] = g.win.y;
-    c.win[2] = g.win.width;
-    c.win[3] = g.win.height;
-    c.icon[0] = g.icon.x;
-    c.icon[1] = g.icon.y;
-    c.icon[2] = g.icon.width;
-    c.icon[3] = g.icon.height;
-    c.canvas[0] = (float)g.canvasLeft;
-    c.canvas[1] = (float)g.canvasTop;
-    c.canvas[2] = (float)g.canvasWidth;
-    c.canvas[3] = (float)g.canvasHeight;
-    c.params[0] = t;
+    c.SetGeometry(g, t, a->tiles);
     // Radius in snapshot pixels (the snapshot may be a DPI-virtualized size).
     c.params[1] = g.win.width > 0 ? a->cornerRadiusPx * (float)a->snap.w / g.win.width : 0.0f;
-    c.params[2] = (float)a->tiles;
-    c.params[3] = GenieFade(g, t);
     c.tex[0] = (float)a->snap.w;
     c.tex[1] = (float)a->snap.h;
     mw::CornerShape(c.params[1], a->cornerSmoothing, c.tex[0], c.tex[1], &c.tex[2], &c.tex[3]);
@@ -951,8 +941,6 @@ bool Renderer::Draw(Anim* a, float t) {
         c.icon[1] = g.icon.y;
         c.icon[2] = g.icon.width;
         c.icon[3] = g.icon.height;
-        c.pieces[0] = g.impactU;
-        c.pieces[1] = g.impactV;
         c.params[3] = GenieFade(g, t);
         if (!upload()) return false;
         // Two triangles per crack-grid cell, three vertices each (ShatterVS).

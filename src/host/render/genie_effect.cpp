@@ -9,11 +9,9 @@
 #include "common/shadow_look.h"
 
 #define COMPAT_TASKBAR_HEIGHT 70
-#define COMPAT_ICON_SIZE 33
 
 namespace {
 
-const float PI = 3.14159265f;
 const float kClassicSpread = 0.65f;   // rows nearest the dock lead the morph
 
 // Union of the monitors involved (the window's own and the one the genie funnels
@@ -36,10 +34,17 @@ RECT GetGenieMonitorUnion(const RECT& winRect, HMONITOR hDockMon) {
     return u;
 }
 
-// Trim the canvas to the monitors in use, but never cut the window rect or the dock
-// target column away.
-void ClampGenieCanvas(int& left, int& top, int& right, int& bottom, const RECT& winRect, int dockX,
-                      const RECT& monUnion) {
+// Allow for shadow falloff, then trim the canvas to the monitors in use
+// without losing the source window or the dock column.
+void SetCanvas(GenieParams* out, int left, int top, int right, int bottom, const RECT& winRect,
+               int dockX, const RECT& monUnion) {
+    if (out->shadowScale > 0.0f) {
+        const int margin = mw::WindowShadow(out->shadowScale).margin;
+        left -= margin;
+        top -= margin;
+        right += margin;
+        bottom += margin;
+    }
     if (left < monUnion.left) left = monUnion.left;
     if (right > monUnion.right) right = monUnion.right;
     if (top < monUnion.top) top = monUnion.top;
@@ -49,53 +54,43 @@ void ClampGenieCanvas(int& left, int& top, int& right, int& bottom, const RECT& 
     if (right < winRect.right) right = winRect.right;
     if (top > winRect.top) top = winRect.top;
     if (bottom < winRect.bottom) bottom = winRect.bottom;
-    if (left > dockX - 16) left = dockX - 16;   // icon rect is dockX +- 11
+    if (left > dockX - 16) left = dockX - 16;
     if (right < dockX + 16) right = dockX + 16;
-}
 
-// Room for the window's shadow around the canvas.
-void PadForShadow(const GenieParams& g, int& left, int& top, int& right, int& bottom) {
-    if (g.shadowScale <= 0.0f) return;
-    const int m = mw::WindowShadow(g.shadowScale).margin;
-    left -= m;
-    top -= m;
-    right += m;
-    bottom += m;
-}
-
-void SetCanvas(GenieParams* out, int left, int top, int right, int bottom) {
+    // The shell can treat a monitor-sized ghost as fullscreen. Keep the
+    // original guard for the older styles. A tight modern canvas must not
+    // lose the bottom row when the icon is above or beside the window.
+    const bool full = left <= monUnion.left && top <= monUnion.top &&
+                      right >= monUnion.right && bottom >= monUnion.bottom;
+    if (out->style != kGenieModern || full) {
+        if (out->style == kGenieModern && bottom == winRect.bottom && top < winRect.top) ++top;
+        else --bottom;
+    }
     out->canvasLeft = left;
     out->canvasTop = top;
     out->canvasWidth = right - left;
-    // One px short of the full span, as in the mod (a ghost exactly covering a monitor
-    // can be treated as a fullscreen window by the shell).
-    out->canvasHeight = (bottom - top) - 1;
+    out->canvasHeight = bottom - top;
     if (out->canvasWidth < 1) out->canvasWidth = 1;
     if (out->canvasHeight < 1) out->canvasHeight = 1;
 }
 
-void LampVertexMacOS(float tx, float ty, float p, const Geometry& w, const Geometry& i, float* outX, float* outY) {
-    float split = 0.3f;
-    float k = (p <= split) ? (p / split) : 1.0f;
-    float j = (p > split) ? ((p - split) / (1.0f - split)) : 0.0f;
-
-    float expandHeight = (i.y - w.y - w.height);
-    float fullHeight = (i.y - w.y) - (expandHeight * (1.0f - k));
-    float height = fullHeight - (j * fullHeight);
-    float safeFull = fabsf(fullHeight) < 0.001f ? 0.001f : fullHeight;
-
-    float y = ty * height;
-    float x = tx * (i.width) + tx * (w.width - i.width) * (1.0f - j) * (1.0f - ty) +
-              tx * (w.width - i.width) * (1.0f - k) * ty;
-
-    float offsetX = (i.x - w.x) * (y / (fullHeight + 0.1f)) * k + (i.x - w.x) * j;
-    float offsetY = i.y - w.y - height - (expandHeight * (1.0f - k));
-
-    float effectX =
-        sinf(((height - y) / safeFull) * 2.0f * PI + PI) * (w.x + w.width * tx - (i.x + i.width * tx)) / 7.0f * k;
-
-    *outX = w.x + x + offsetX + effectX;
-    *outY = w.y + y + offsetY;
+void LampVertex(float tx, float ty, float t, const Geometry& w, const Geometry& i, float* outX, float* outY) {
+    const LampFrame f = LampFrame::At(w, i, t);
+    const bool side = i.height > 0.5f;
+    const float u = side ? ty : tx, v = side ? tx : ty;
+    const float cross = side ? w.y + u * w.height : w.x + u * w.width;
+    const float along = side ? w.x + v * w.width : w.y + v * w.height;
+    const float target = side ? i.x : i.y;
+    const float mouth = (side ? i.y : i.x) + (u - 0.5f) * i.width;
+    const float middle = side ? w.x + w.width * 0.5f : w.y + w.height * 0.5f;
+    const float row = fminf(1.0f, fmaxf(0.0f, target < middle ? 1.0f - v : v));
+    const float q = row + f.bend * row * (1.0f - row);
+    // Zero slope and curvature at both ends keep the lips of the sheet flat.
+    const float mix = f.tail + f.lead * q * q * q * (q * (6.0f * q - 15.0f) + 10.0f);
+    const float x = cross + (mouth - cross) * mix;
+    const float y = along + (target - along) * f.tail + row * f.reach;
+    *outX = side ? y : x;
+    *outY = side ? x : y;
 }
 
 float ClassicMorph(float v, float tt) {
@@ -140,6 +135,20 @@ void ScaleVertex(float tx, float ty, float t, const Geometry& w, const Geometry&
 }
 
 }  // namespace
+
+LampFrame LampFrame::At(const Geometry& win, const Geometry& icon, float t) {
+    const float tail = Smoothstep(0, 1, t * (0.35f + 0.65f * t));
+    const float remaining = 1.0f - t;
+    const float head = 1.0f - Smoothstep(0, 1, remaining * remaining * (1.0f - 0.65f * t));
+    const bool side = icon.height > 0.5f;
+    const float start = side ? win.x : win.y;
+    const float extent = side ? win.width : win.height;
+    const float end = side ? icon.x : icon.y;
+    // Stretch only across the gap outside the visible frame. A target
+    // inside the window may shrink the sheet but must never invert it.
+    const float gap = end - fminf(start + extent, fmaxf(start, end));
+    return {tail, head - tail, 1.2f * (t - 0.5f), gap * (head - tail)};
+}
 
 HWND FindTaskbarForMonitor(HMONITOR hMon) {
     HWND hMainTray = FindWindowW(L"Shell_TrayWnd", nullptr);
@@ -191,9 +200,7 @@ bool ComputeGenieParams(const RECT& r, HMONITOR hMon, const DockTarget& dock, in
         int left = (int)fminf(wGeom.x - pad, out->icon.x), top = (int)fminf(wGeom.y - pad, out->icon.y);
         int right = (int)ceilf(fmaxf(wGeom.x + w + pad, out->icon.x + ew));
         int bottom = (int)ceilf(fmaxf(wGeom.y + h + pad, out->icon.y + eh));
-        PadForShadow(*out, left, top, right, bottom);
-        ClampGenieCanvas(left, top, right, bottom, r, (int)cx, GetGenieMonitorUnion(r, hMon));
-        SetCanvas(out, left, top, right, bottom);
+        SetCanvas(out, left, top, right, bottom, r, (int)cx, GetGenieMonitorUnion(r, hMon));
         return true;
     }
 
@@ -207,9 +214,7 @@ bool ComputeGenieParams(const RECT& r, HMONITOR hMon, const DockTarget& dock, in
         out->icon = {(float)cols, (float)rows, (float)(GetTickCount() & 0xFFFF), fragments ? 1.0f : 0.0f};
         const int reach = (int)(sqrtf((float)w * w + (float)h * h) * 0.75f);
         int left = r.left - reach, top = r.top - reach, right = r.right + reach, bottom = r.bottom + reach;
-        PadForShadow(*out, left, top, right, bottom);
-        ClampGenieCanvas(left, top, right, bottom, r, r.left + w / 2, GetGenieMonitorUnion(r, hMon));
-        SetCanvas(out, left, top, right, bottom);
+        SetCanvas(out, left, top, right, bottom, r, r.left + w / 2, GetGenieMonitorUnion(r, hMon));
         return true;
     }
 
@@ -248,9 +253,7 @@ bool ComputeGenieParams(const RECT& r, HMONITOR hMon, const DockTarget& dock, in
         int top = (int)fminf(wGeom.y, out->icon.y);
         int right = (int)ceilf(fmaxf(wGeom.x + wGeom.width, out->icon.x + ew));
         int bottom = (int)ceilf(fmaxf(wGeom.y + wGeom.height, out->icon.y + eh));
-        PadForShadow(*out, left, top, right, bottom);
-        ClampGenieCanvas(left, top, right, bottom, r, (int)cx, monUnion);
-        SetCanvas(out, left, top, right, bottom);
+        SetCanvas(out, left, top, right, bottom, r, (int)cx, monUnion);
         return true;
     }
 
@@ -287,40 +290,39 @@ bool ComputeGenieParams(const RECT& r, HMONITOR hMon, const DockTarget& dock, in
         int right = ((r.left + w) > dockX ? (r.left + w) : dockX) + w / 2;
         int top = r.top < (int)dockY ? r.top : (int)dockY;
         int bottom = (r.top + h) > (int)dockY ? (r.top + h) : (int)dockY;
-        PadForShadow(*out, left, top, right, bottom);
-        ClampGenieCanvas(left, top, right, bottom, r, dockX, monUnion);
-        SetCanvas(out, left, top, right, bottom);
+        SetCanvas(out, left, top, right, bottom, r, dockX, monUnion);
         return true;
     }
 
-    float taskbarTop = haveTray ? (float)tr.top : (float)mon.bottom - COMPAT_TASKBAR_HEIGHT * dpiScale;
-    // The lamp curve pours the window into the line y = icon.y, icon.width wide: with the
-    // button known, that is the middle of its icon (the genie visibly goes into the icon,
-    // over the taskbar); otherwise the taskbar's top edge, as in the mod.
-    Geometry iGeom = dock.hasRect
-        ? Geometry{(float)dock.x - dock.size * 0.5f, (float)dock.y, (float)dock.size, dock.size * 0.5f}
-        : Geometry{(float)dockX - 11.0f, taskbarTop, 22.0f, COMPAT_ICON_SIZE * dpiScale};
-    out->icon = iGeom;
+    const bool side = haveTray && (tr.right - tr.left < tr.bottom - tr.top);
+    const float size = dock.hasRect && dock.size > 0 ? (float)dock.size : 22.0f * dpiScale;
+    float x = (float)dockX;
+    float y = (float)mon.bottom - COMPAT_TASKBAR_HEIGHT * dpiScale;
+    if (dock.hasRect) {
+        y = (float)dock.y;
+    } else if (side) {
+        x = (tr.left + tr.right < mon.left + mon.right) ? (float)tr.right : (float)tr.left;
+        y = (tr.top + tr.bottom) * 0.5f;
+    } else if (haveTray) {
+        y = (tr.top + tr.bottom < mon.top + mon.bottom) ? (float)tr.bottom : (float)tr.top;
+    }
+    out->icon = {x, y, size, side ? 1.0f : 0.0f};
 
-    // Tight canvas between the window rect and the dock target. A ~W/2 pad alone can't
-    // bound the curve's sway (its amplitude scales with the window-to-dock distance),
-    // so the horizontal pad is the exact sway bound max(|w.x-i.x|, |w.right-i.right|)/7.
-    const float sway = fmaxf(fabsf((float)r.left - iGeom.x), fabsf((float)r.left + w - iGeom.x - iGeom.width)) / 7.0f;
-    int padX = (int)(((float)(w / 2) > sway ? (float)(w / 2) : sway) + 1);
-    int left = (r.left < dockX ? r.left : dockX) - padX;
-    int right = ((r.left + w) > dockX ? (r.left + w) : dockX) + padX;
-    int top = (int)fminf(wGeom.y, iGeom.y);
-    int bottom = (int)fmaxf(wGeom.y + wGeom.height, iGeom.y + iGeom.height);
-    PadForShadow(*out, left, top, right, bottom);
-    ClampGenieCanvas(left, top, right, bottom, r, dockX, monUnion);
-    SetCanvas(out, left, top, right, bottom);
+    // Every row stays between the window and the mouth. The moving bend
+    // needs no additional width, even on a distant monitor.
+    const float half = size * 0.5f;
+    int left = (int)floorf(fminf(wGeom.x, x - half));
+    int right = (int)ceilf(fmaxf(wGeom.x + wGeom.width, x + half));
+    int top = (int)floorf(fminf(wGeom.y, y - half));
+    int bottom = (int)ceilf(fmaxf(wGeom.y + wGeom.height, y + half));
+    SetCanvas(out, left, top, right, bottom, r, (int)x, monUnion);
     return true;
 }
 
 float GenieEase(const GenieParams& g, float raw) {
     if (raw < 0.0f) raw = 0.0f;
     if (raw > 1.0f) raw = 1.0f;
-    if (g.style == kGenieClassic) return raw;
+    if (g.style == kGenieClassic || g.style == kGenieModern) return raw;
     if (g.style == kGenieZoom && !g.closing) {
         // Opening (played from t = 1 to 0): out fast, a touch past the window's size (t < 0
         // grows it by about kZoomOvershoot), then settling - easeOutBack.
@@ -343,7 +345,7 @@ float GenieFade(const GenieParams& g, float t) {
         case kGenieZoom: return 1.0f - Smoothstep(0.65f, 1.0f, t);
         case kGenieShatter:
         case kGenieFragments: return 1.0f - Smoothstep(0.96f, 1.0f, t);   // the pieces fade themselves
-        default: return 1.0f - Smoothstep(0.92f, 1.0f, t);
+        default: return 1.0f - Smoothstep(0.81f, 0.985f, t);
     }
 }
 
@@ -353,13 +355,18 @@ void GenieVertex(const GenieParams& g, float tx, float ty, float t, float* outX,
     } else if (g.style == kGenieScale || g.style == kGenieZoom) {
         ScaleVertex(tx, ty, t, g.win, g.icon, outX, outY);
     } else {
-        LampVertexMacOS(tx, ty, t, g.win, g.icon, outX, outY);
+        LampVertex(tx, ty, t, g.win, g.icon, outX, outY);
     }
 }
 
 bool GenieFrameDegenerate(const GenieParams& g, float t) {
     if (GenieFade(g, t) <= 0.0f) return true;
     if (IsShatterStyle(g.style)) return false;   // pieces never collapse to a line
+    if (g.style == kGenieModern) {
+        const auto f = LampFrame::At(g.win, g.icon, t);
+        const float length = g.icon.height > 0.5f ? g.win.width : g.win.height;
+        return length * (1.0f - f.tail) + fabsf(f.reach) < 2.0f;
+    }
     // The mesh outline is its border, so sampling the four edges bounds it.
     const int n = 8;
     float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;

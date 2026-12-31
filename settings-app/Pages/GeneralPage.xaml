@@ -19,7 +19,7 @@
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.general.autostart.title}" Description="{Binding AutostartDescription}">
-                    <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding Autostart}"/>
+                    <CheckBox Style="{StaticResource MacSwitch}" IsEnabled="{Binding CanChangeStartup}" IsChecked="{Binding Autostart}"/>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.general.language.title}"
@@ -34,14 +34,14 @@
         <TextBlock Style="{StaticResource Text.GroupHeader}" Text="Lampwin"/>
         <Border Style="{StaticResource Group}">
             <c:SettingRow x:Name="StatusRow" Title="{l:Tr settings.general.status.title}">
-                <StackPanel Orientation="Horizontal">
+                <WrapPanel>
                     <Button x:Name="StartButton" Style="{StaticResource MacPrimaryButton}"
                             Content="{l:Tr settings.general.start}" Click="Start_Click"/>
                     <Button x:Name="RestartButton" Style="{StaticResource MacButton}"
                             Content="{l:Tr settings.general.restart}" Margin="0,0,8,0" Click="Restart_Click"/>
                     <Button x:Name="StopButton" Style="{StaticResource MacButton}"
                             Content="{l:Tr settings.general.stop}" Click="Stop_Click"/>
-                </StackPanel>
+                </WrapPanel>
             </c:SettingRow>
         </Border>
 
@@ -66,14 +66,14 @@
                 </StackPanel>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow x:Name="UpdateRow">
-                    <StackPanel Orientation="Horizontal">
+                    <WrapPanel>
                         <Button x:Name="WhatsNewButton" Style="{StaticResource MacButton}" Margin="0,0,8,0"
                                 Content="{l:Tr settings.general.updates.whatsNew}" Click="WhatsNew_Click"/>
                         <Button x:Name="InstallButton" Style="{StaticResource MacPrimaryButton}" Margin="0,0,8,0"
                                 Click="Install_Click"/>
                         <Button x:Name="CheckButton" Style="{StaticResource MacButton}"
                                 Content="{l:Tr settings.general.updates.checkNow}" Click="Check_Click"/>
-                    </StackPanel>
+                    </WrapPanel>
                 </c:SettingRow>
             </StackPanel>
         </Border>
@@ -83,12 +83,12 @@
             <StackPanel>
                 <c:SettingRow Title="{l:Tr settings.general.transfer.title}"
                               Description="{l:Tr settings.general.transfer.description}">
-                    <StackPanel Orientation="Horizontal">
+                    <WrapPanel>
                         <Button Style="{StaticResource MacButton}" Margin="0,0,8,0"
                                 Content="{l:Tr settings.general.transfer.export}" Click="Export_Click"/>
                         <Button Style="{StaticResource MacButton}" Content="{l:Tr settings.general.transfer.import}"
                                 Click="Import_Click"/>
-                    </StackPanel>
+                    </WrapPanel>
                 </c:SettingRow>
                 <Rectangle Style="{StaticResource RowSeparator}"/>
                 <c:SettingRow Title="{l:Tr settings.general.reset.title}"
@@ -106,7 +106,7 @@
                               Description="{l:Tr settings.general.testMode.description}">
                     <CheckBox Style="{StaticResource MacSwitch}" IsChecked="{Binding DevMode}"/>
                 </c:SettingRow>
-                <c:ProgramList Items="{Binding DevAllowlist}" IsEnabled="{Binding DevMode}"/>
+                <c:ProgramList AutomationProperties.Name="{l:Tr settings.general.testMode.title}" Items="{Binding DevAllowlist}" IsEnabled="{Binding DevMode}"/>
             </StackPanel>
         </Border>
         <TextBlock Style="{StaticResource Text.Footnote}" Text="{l:Tr settings.general.footnote}"/>

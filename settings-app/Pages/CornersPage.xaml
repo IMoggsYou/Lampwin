@@ -7,27 +7,77 @@
              xmlns:c="clr-namespace:MacWin.Settings.Controls"
              xmlns:l="clr-namespace:MacWin.Settings">
     <StackPanel>
-        <!-- Preview: a window with the chosen corners and shadow (never mirrored) -->
-        <Border Style="{StaticResource Group}" Padding="0" ClipToBounds="True" FlowDirection="LeftToRight">
-            <Border x:Name="PreviewBackdrop" Height="200" CornerRadius="9" ClipToBounds="True"
-                    SizeChanged="Preview_SizeChanged">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#FF2B3A67" Offset="0"/>
-                        <GradientStop Color="#FF7A4E8C" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
-                <Canvas x:Name="PreviewCanvas">
-                    <Path x:Name="PreviewShadow" Fill="Black">
-                        <Path.Effect>
-                            <DropShadowEffect BlurRadius="30" ShadowDepth="7" Direction="270" Opacity="0.45"/>
-                        </Path.Effect>
-                    </Path>
-                    <Path x:Name="PreviewWindow" Fill="{DynamicResource Brush.WindowBase}"
-                          Stroke="#4D000000" StrokeThickness="1"/>
-                    <Path x:Name="PreviewTitle" Fill="{DynamicResource Brush.Sidebar}"/>
-                </Canvas>
-            </Border>
+        <!-- A stable reference and an editable example share scale, lighting and content. -->
+        <Border Style="{StaticResource Group}" Padding="0" CornerRadius="12" FlowDirection="LeftToRight">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#284265" Offset="0"/>
+                    <GradientStop Color="#45548E" Offset=".54"/>
+                    <GradientStop Color="#765889" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
+            <UniformGrid Columns="2" Margin="12,22,12,16">
+                <UniformGrid.Resources>
+                    <DataTemplate x:Key="Example">
+                        <Grid Background="{DynamicResource Brush.WindowBase}">
+                            <Border Height="29" Background="{DynamicResource Brush.SidebarHover}" VerticalAlignment="Top">
+                                <StackPanel Orientation="Horizontal" Margin="16,0">
+                                    <Ellipse Fill="#FF6058" Width="8" Height="8"/>
+                                    <Ellipse Fill="#FFBD40" Width="8" Height="8" Margin="6,0"/>
+                                    <Ellipse Fill="#29C840" Width="8" Height="8"/>
+                                </StackPanel>
+                            </Border>
+                            <Grid Margin="0,29,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="0.27*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Background="{DynamicResource Brush.SidebarHover}"/>
+                                <StackPanel Margin="10,14">
+                                    <Border Background="{DynamicResource Brush.AccentFill}" Height="12" CornerRadius="4"/>
+                                    <Border Background="{DynamicResource Brush.SidebarHover}" Margin="0,8,7,0" Height="6" CornerRadius="3"/>
+                                    <Border Background="{DynamicResource Brush.SidebarHover}" Margin="0,8,2,0" Height="6" CornerRadius="3"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="14,16" Opacity=".52">
+                                    <Border Height="8" Background="{DynamicResource Brush.TextSecondary}" CornerRadius="4" Margin="0,0,32,14"/>
+                                    <Border Height="5" Background="{DynamicResource Brush.TextTertiary}" CornerRadius="3" Margin="0,0,0,9"/>
+                                    <Border Height="5" Background="{DynamicResource Brush.TextTertiary}" CornerRadius="3" Margin="0,0,18,9"/>
+                                    <Border Height="5" Background="{DynamicResource Brush.TextTertiary}" CornerRadius="3" Margin="0,0,42,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </DataTemplate>
+                    <Style TargetType="Grid" x:Key="Pane">
+                        <Setter Property="Height" Value="128"/>
+                        <Setter Property="Margin" Value="10,0"/>
+                        <Setter Property="Effect">
+                            <Setter.Value>
+                                <DropShadowEffect BlurRadius="19" ShadowDepth="5" Direction="270" Opacity=".36"/>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </UniformGrid.Resources>
+                <StackPanel>
+                    <Grid Style="{StaticResource Pane}">
+                        <ContentControl x:Name="Reference" Content=" " ContentTemplate="{StaticResource Example}"
+                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                        Background="{DynamicResource Brush.WindowBase}" Focusable="False"/>
+                        <Path x:Name="ReferenceLine" Stroke="{DynamicResource Brush.WindowOutline}"/>
+                    </Grid>
+                    <TextBlock Text="{l:Tr settings.corners.shape.windows11}" Foreground="White" HorizontalAlignment="Center"
+                               Margin="0,12,0,0" FontWeight="SemiBold"/>
+                </StackPanel>
+                <StackPanel>
+                    <Grid Style="{StaticResource Pane}" x:Name="PreviewBackdrop" SizeChanged="Preview_SizeChanged">
+                        <ContentControl x:Name="PreviewWindow" Content=" " ContentTemplate="{StaticResource Example}"
+                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                        Background="{DynamicResource Brush.WindowBase}" Focusable="False"/>
+                        <Path x:Name="PreviewLine" Stroke="{DynamicResource Brush.WindowOutline}"/>
+                    </Grid>
+                    <TextBlock x:Name="Profile" Foreground="White" HorizontalAlignment="Center"
+                               Margin="0,12,0,0" FontWeight="SemiBold"/>
+                </StackPanel>
+            </UniformGrid>
         </Border>
 
         <TextBlock Style="{StaticResource Text.GroupHeader}" Text="{l:Tr settings.corners.shape.header}"/>

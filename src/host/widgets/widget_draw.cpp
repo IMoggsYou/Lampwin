@@ -30,10 +30,10 @@ struct Palette {
 
 Palette Colors(bool dark) {
     if (dark) {
-        return {Rgb(0x2C2C2F), Rgb(0x1C1C1E), Rgb(0xF5F5F7), Rgb(0x98989D), Rgb(0x5C5C60),
+        return {Rgb(0x2C2C2F), Rgb(0x1C1C1E), Rgb(0xF5F5F7), Rgb(0xB8BAC2), Rgb(0xA0A1A7),
                 Rgb(0xFFFFFF, 0.10f), Rgb(0xFF453A), Rgb(0x3A3A3D), Rgb(0x0B0B0C)};
     }
-    return {Rgb(0xFFFFFF), Rgb(0xF5F5F7), Rgb(0x1D1D1F), Rgb(0x86868B), Rgb(0xC7C7CC),
+    return {Rgb(0xFFFFFF), Rgb(0xF5F5F7), Rgb(0x1D1D1F), Rgb(0x5D6069), Rgb(0x696B74),
             Rgb(0x000000, 0.07f), Rgb(0xFF3B30), Rgb(0xE8E8ED), Rgb(0xF2F2F5)};
 }
 

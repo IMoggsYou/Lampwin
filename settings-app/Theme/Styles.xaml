@@ -68,13 +68,14 @@
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
     </Style>
     <Style x:Key="Text.GroupHeader" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="FontSize" Value="15"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
-        <Setter Property="Margin" Value="6,0,0,7"/>
+        <Setter Property="Margin" Value="3,0,0,8"/>
     </Style>
     <Style x:Key="Text.Secondary" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>
         <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
@@ -84,11 +85,11 @@
 
     <!-- Grouped list box, like macOS System Settings -->
     <Style x:Key="Group" TargetType="Border">
-        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="CornerRadius" Value="13"/>
         <Setter Property="Background" Value="{DynamicResource Brush.Group}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.GroupBorder}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Margin" Value="0,0,0,22"/>
+        <Setter Property="Margin" Value="0,0,0,20"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
     </Style>
     <Style x:Key="RowSeparator" TargetType="Rectangle">
@@ -103,25 +104,21 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="c:SettingRow">
-                    <Grid Margin="14,10,14,10" Background="Transparent">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                            <TextBlock Text="{TemplateBinding Title}" FontSize="13"
+                    <c:RowLayout Margin="16,12" Background="Transparent" MinHeight="24">
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{TemplateBinding Title}" FontSize="14" FontWeight="Medium"
                                        Foreground="{DynamicResource Brush.Text}" TextWrapping="Wrap"/>
                             <TextBlock x:Name="Desc" Text="{TemplateBinding Description}" Margin="0,2,0,0"
                                        Style="{StaticResource Text.Secondary}"/>
                         </StackPanel>
-                        <ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
-                    </Grid>
+                        <ContentPresenter x:Name="Action" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                    </c:RowLayout>
                     <ControlTemplate.Triggers>
                         <Trigger Property="Description" Value="{x:Null}">
                             <Setter TargetName="Desc" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.45"/>
+                            <Setter TargetName="Action" Property="Opacity" Value="0.8"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -405,7 +402,8 @@
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
         <Setter Property="Background" Value="{DynamicResource Brush.Control}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.ControlBorder}"/>
-        <Setter Property="Padding" Value="14,5"/>
+        <Setter Property="Padding" Value="13,6"/>
+        <Setter Property="MinHeight" Value="32"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}"/>
@@ -414,11 +412,11 @@
                 <!-- Hover and press fade in as layers over the face -->
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border CornerRadius="6" Background="#1A000000" Margin="0,0.5,0,-0.5"/>
-                        <Border CornerRadius="6" Background="{TemplateBinding Background}"/>
-                        <Border x:Name="Hover" CornerRadius="6" Background="{DynamicResource Brush.ControlHover}" Opacity="0"/>
-                        <Border x:Name="Press" CornerRadius="6" Background="{DynamicResource Brush.ControlPressed}" Opacity="0"/>
-                        <Border CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0.5"
+                        <Border CornerRadius="8" Background="#1A000000" Margin="0,0.5,0,-0.5"/>
+                        <Border CornerRadius="8" Background="{TemplateBinding Background}"/>
+                        <Border x:Name="Hover" CornerRadius="8" Background="{DynamicResource Brush.ControlHover}" Opacity="0"/>
+                        <Border x:Name="Press" CornerRadius="8" Background="{DynamicResource Brush.ControlPressed}" Opacity="0"/>
+                        <Border CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0.5"
                                 Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Border>
@@ -465,17 +463,17 @@
         </Setter>
     </Style>
     <Style x:Key="MacPrimaryButton" TargetType="Button" BasedOn="{StaticResource MacButton}">
-        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="Foreground" Value="{DynamicResource Brush.OnAccent}"/>
         <Setter Property="Background" Value="{DynamicResource Brush.AccentFill}"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border CornerRadius="6" Background="#26000000" Margin="0,0.5,0,-0.5"/>
-                        <Border CornerRadius="6" Background="{TemplateBinding Background}"/>
-                        <Border x:Name="Hover" CornerRadius="6" Background="{DynamicResource Brush.AccentHover}" Opacity="0"/>
-                        <Border x:Name="Press" CornerRadius="6" Background="{DynamicResource Brush.AccentPressed}" Opacity="0"/>
+                        <Border CornerRadius="8" Background="#26000000" Margin="0,0.5,0,-0.5"/>
+                        <Border CornerRadius="8" Background="{TemplateBinding Background}"/>
+                        <Border x:Name="Hover" CornerRadius="8" Background="{DynamicResource Brush.AccentHover}" Opacity="0"/>
+                        <Border x:Name="Press" CornerRadius="8" Background="{DynamicResource Brush.AccentPressed}" Opacity="0"/>
                         <Border Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Border>
@@ -522,46 +520,7 @@
         </Setter>
     </Style>
     <!-- Small square +/- buttons under lists -->
-    <Style x:Key="ListToolButton" TargetType="Button">
-        <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>
-        <Setter Property="Width" Value="26"/>
-        <Setter Property="Height" Value="22"/>
-        <Setter Property="FontSize" Value="15"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid Background="Transparent">
-                        <Border x:Name="Hover" Background="{DynamicResource Brush.ListHover}" CornerRadius="4" Opacity="0"/>
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0"/>
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
-                            <Trigger.EnterActions>
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <l:ControlTransition Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </Trigger.EnterActions>
-                            <Trigger.ExitActions>
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <l:ControlTransition Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.22"/>
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </Trigger.ExitActions>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.35"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
+
 
     <!-- Text fields with the macOS focus ring; Tag = placeholder -->
     <Style x:Key="MacTextBox" TargetType="TextBox">
@@ -577,7 +536,7 @@
                     <Grid>
                         <Border x:Name="Ring" CornerRadius="8" Margin="-3" BorderThickness="3.5"
                                 BorderBrush="{DynamicResource Brush.FocusRing}" Opacity="0"/>
-                        <Border CornerRadius="6" Background="{DynamicResource Brush.Field}"
+                        <Border CornerRadius="8" Background="{DynamicResource Brush.Field}"
                                 BorderBrush="{DynamicResource Brush.FieldBorder}" BorderThickness="0.5">
                             <Grid>
                                 <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}" Margin="{TemplateBinding Padding}"
@@ -620,7 +579,7 @@
                     <Grid>
                         <Border x:Name="Ring" CornerRadius="8" Margin="-3" BorderThickness="3.5"
                                 BorderBrush="{DynamicResource Brush.FocusRing}" Opacity="0"/>
-                        <Border CornerRadius="6" Background="{DynamicResource Brush.SidebarHover}">
+                        <Border CornerRadius="8" Background="{DynamicResource Brush.SidebarHover}">
                             <Grid>
                                 <Path Data="M4.6,0.5 A4.1,4.1 0 1 1 4.59,0.5 Z M7.6,7.6 L11,11" Stroke="{DynamicResource Brush.TextSecondary}"
                                       StrokeThickness="1.4" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"
@@ -776,7 +735,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBox">
-                    <ScrollViewer Style="{StaticResource MacScrollViewer}">
+                    <!-- Logical scrolling treats a whole group as one row and can clip the selection. -->
+                    <ScrollViewer CanContentScroll="False" Style="{StaticResource MacScrollViewer}">
                         <ItemsPresenter/>
                     </ScrollViewer>
                 </ControlTemplate>
@@ -785,15 +745,15 @@
     </Style>
     <Style x:Key="SidebarItem" TargetType="ListBoxItem">
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}"/>
-        <Setter Property="Padding" Value="7,4"/>
+        <Setter Property="Padding" Value="8,4"/>
         <Setter Property="Margin" Value="0,1"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid>
-                        <Border x:Name="Hover" CornerRadius="6" Background="{DynamicResource Brush.SidebarHover}" Opacity="0"/>
-                        <Border x:Name="Selected" CornerRadius="6" Background="{DynamicResource Brush.AccentFill}" Opacity="0"/>
+                        <Border x:Name="Hover" CornerRadius="8" Background="{DynamicResource Brush.SidebarHover}" Opacity="0"/>
+                        <Border x:Name="Selected" CornerRadius="8" Background="{DynamicResource Brush.AccentFill}" Opacity="0"/>
                         <ContentPresenter Margin="{TemplateBinding Padding}"/>
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -814,7 +774,7 @@
                             </Trigger.ExitActions>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter Property="Foreground" Value="White"/>
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.OnAccent}"/>
                             <Trigger.EnterActions>
                                 <BeginStoryboard>
                                     <Storyboard>

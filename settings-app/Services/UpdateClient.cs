@@ -42,11 +42,11 @@ internal sealed record UpdateState(string Status, string? Current, string? Lates
 /// </summary>
 internal static class UpdateClient
 {
-    private const string UpdateMessage = "MacWin_Update_v1";
+    private const string UpdateMessage = BuildChannel.Messages + "Update_v1";
     private const int CheckNowCommand = 1, InstallCommand = 2;
 
     public static string StatePath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacWin", "update.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacWin", "update" + BuildChannel.Suffix + ".json");
 
     public static UpdateState Read()
     {

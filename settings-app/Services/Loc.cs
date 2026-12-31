@@ -41,6 +41,8 @@ public static class Loc
     /// <summary>Raised after the language changed (the window rebuilds its pages).</summary>
     public static event Action? Changed;
 
+    internal static IEnumerable<string> Keys => English.Keys;
+
     public static string T(string key) =>
         _strings.TryGetValue(key, out var s) ? s : English.TryGetValue(key, out var e) ? e : key;
 

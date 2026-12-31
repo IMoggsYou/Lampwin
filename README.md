@@ -8,7 +8,7 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/IMoggsYou/Lampwin/build.yml?branch=main&style=for-the-badge&label=Build&color=16816a)](https://github.com/IMoggsYou/Lampwin/actions/workflows/build.yml)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0%2B-485574?style=for-the-badge)](LICENSE)
 
-**English** · [Polski](README.pl.md) &nbsp; / &nbsp; [Install](#install) · [Gallery](#screenshots) · [FAQ](#faq) · [Changelog](CHANGELOG.md)
+[Install](#install) · [Features](#features) · [Gallery](#screenshots) · [FAQ](#faq) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -19,6 +19,14 @@ Minimize a window and watch it fold into its taskbar icon. Restore it halfway th
 </p>
 
 <p align="center"><sub>Modern genie · Rendered from the Settings preview at 30 fps</sub></p>
+
+## What's new in 2.3
+
+- **Modern genie** pulls the nearest window edge toward its taskbar icon first. Select it in **Window Animations** to try the new motion. Upgrading keeps your current style.
+- **Ctrl+F** finds individual settings in English or your display language. Each result shows the page it opens.
+- **App Icons** shows the old and new artwork side by side before replacing library icons or restoring the originals.
+
+[Read the full changelog](CHANGELOG.md#230---2026-12-31) · [Check window compatibility](docs/COMPATIBILITY.md)
 
 ## Install
 
@@ -51,7 +59,7 @@ Use **Windows Settings → Apps → Installed apps → Lampwin → Uninstall**. 
 | Island | Control supported music sessions, check microphone activity and see battery, headphones and screen mirroring events. |
 | Widgets | Arrange clocks, calendars, weather, system gauges, battery, network, notes, photos, countdowns and Now Playing on a desktop grid. |
 | Desktop | Open Window Overview with **Ctrl+Alt+↑**, assign hot corners, schedule light and dark themes and pair them with wallpapers. |
-| App icons | Match artwork to apps, save a `.macwinicons` collection and restore original icons. |
+| App icons | Save a `.macwinicons` set, compare icons before applying it and restore the originals. |
 | Settings | Search, export a profile, exclude specific programs and review individual Privacy and Tweaks changes before applying them. |
 
 ## Screenshots
@@ -83,17 +91,17 @@ Use **Windows Settings → Apps → Installed apps → Lampwin → Uninstall**. 
 ### App icons and privacy
 
 <p align="center">
-  <img src="docs/media/app-icons.png" width="49%" alt="Options for matching, importing and restoring app icons">
+  <img src="docs/media/app-icons.png" width="49%" alt="Before and after thumbnails for an icon set, including a return to the Windows icon">
   <img src="docs/media/privacy.png" width="49%" alt="Privacy settings and controls for restoring previous values">
 </p>
 
-<sub>Images come from the [snapshot tools](docs/BUILDING.md#readme-gallery). Settings runs separately from the tray host during capture. The red status indicator reflects that setup. Widget and Island examples use sample data.</sub>
+<sub>Images come from the [snapshot tools](docs/BUILDING.md#readme-gallery). The settings panel, widgets and Island use sample data. The status indicator is illustrative.</sub>
 
 ## Languages
 
 Lampwin follows your Windows display language. Change it in **General → Language**. English is the fallback.
 
-English · Polski · 简体中文 · हिन्दी · Español · Français · العربية · বাংলা · Русский · Português (Brasil) · 日本語
+English · Polish · Simplified Chinese · Hindi · Spanish · French · Arabic · Bengali · Russian · Brazilian Portuguese · Japanese
 
 <details>
 <summary>Preview Japanese, Arabic, Hindi and Polish</summary>
